@@ -16,6 +16,8 @@ useHead({
 
 <template>
   <div>
+    <LandingScrollProgress />
+    <LandingSideNav />
     <main>
       <LandingHeroSection />
       <div class="frame">

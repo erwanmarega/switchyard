@@ -26,7 +26,7 @@ const principles = [
     </SectionHeader>
     <div class="grid">
       <ol>
-        <li v-for="(p, i) in principles" :key="p.title">
+        <li v-for="(p, i) in principles" :key="p.title" class="m-rise" :style="{ '--i': i }">
           <span class="n mono-label" aria-hidden="true">{{ String(i + 1).padStart(2, '0') }}</span>
           <div>
             <h3>{{ p.title }}</h3>
@@ -36,7 +36,7 @@ const principles = [
       </ol>
       <div class="term" role="group" aria-label="Exemple de commande d'installation">
         <div class="bar"><span>terminal</span></div>
-        <pre><code><span class="prompt">$</span> docker compose up -d<span class="cursor" aria-hidden="true"></span></code></pre>
+        <pre><code><span class="prompt">$</span> <span class="cmd">docker compose up -d</span><span class="cursor" aria-hidden="true"></span></code></pre>
         <p class="note"># objectif, pas encore disponible</p>
       </div>
     </div>
@@ -123,6 +123,25 @@ code {
   padding: 0 16px 20px;
   font-size: 12px;
   opacity: 0.7;
+}
+@keyframes type {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .cmd {
+      display: inline-block;
+      vertical-align: bottom;
+      animation: type steps(20) both;
+      animation-timeline: view();
+      animation-range: entry 20% cover 25%;
+    }
+  }
 }
 @media (max-width: 820px) {
   .grid {

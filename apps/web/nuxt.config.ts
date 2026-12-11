@@ -14,6 +14,7 @@ export default defineNuxtConfig({
     '@fontsource/jetbrains-mono/500.css',
     '@fontsource/jetbrains-mono/600.css',
     '~/assets/css/tokens.css',
+    '~/assets/css/motion.css',
   ],
   app: {
     head: {

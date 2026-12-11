@@ -102,7 +102,7 @@ const features = [
       Fonctionnalités prévues : le projet est en phase de conception, rien n'est encore disponible.
     </SectionHeader>
     <ul class="grid">
-      <li v-for="f in features" :key="f.title" class="cell">
+      <li v-for="(f, i) in features" :key="f.title" class="cell m-rise" :style="{ '--i': i % 3 }">
         <span class="mono-label">{{ f.label }}</span>
         <svg
           viewBox="0 0 8 8"
@@ -156,6 +156,26 @@ const features = [
 .cell p {
   color: var(--navy-ink);
   font-size: 15px;
+}
+@keyframes scan {
+  from {
+    clip-path: inset(0 0 100% 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .cell {
+      view-timeline: --cell block;
+    }
+    .cell svg {
+      animation: scan steps(8) both;
+      animation-timeline: --cell;
+      animation-range: entry 30% cover 30%;
+    }
+  }
 }
 @media (max-width: 900px) {
   .grid {

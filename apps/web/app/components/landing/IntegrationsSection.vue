@@ -29,7 +29,7 @@ const next = [
       Première version : les outils au cœur de la plupart des SaaS, connectés en lecture seule.
     </SectionHeader>
     <ul class="cols">
-      <li v-for="i in first" :key="i.name" class="col">
+      <li v-for="(i, idx) in first" :key="i.name" class="col m-rise" :style="{ '--i': idx }">
         <h3>{{ i.name }}</h3>
         <p class="mono-label">Vérifications envisagées</p>
         <ul>
@@ -42,7 +42,7 @@ const next = [
     <div class="next">
       <p class="mono-label">Ensuite, selon les besoins et les contributions</p>
       <ul>
-        <li v-for="n in next" :key="n">{{ n }}</li>
+        <li v-for="(n, i) in next" :key="n" :style="{ '--i': i }">{{ n }}</li>
       </ul>
     </div>
   </section>
@@ -110,6 +110,18 @@ const next = [
   border: 1px solid var(--line);
   padding: 6px 10px;
   font-size: 14px;
+}
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .next {
+      view-timeline: --next block;
+    }
+    .next li {
+      animation: mo-fade linear both;
+      animation-timeline: --next;
+      animation-range: entry calc(var(--i) * 6%) cover calc(14% + var(--i) * 4%);
+    }
+  }
 }
 @media (max-width: 820px) {
   .cols {

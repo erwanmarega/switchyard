@@ -23,12 +23,12 @@ const marks = ['Vercel', 'Stripe', 'Cloudflare', 'Supabase', 'AWS', 'Resend']
     <NavBar />
 
     <div class="copy">
-      <h1>Suivez tout le chemin de votre projet.</h1>
-      <p class="sub">
+      <h1 class="m-intro" :style="{ '--d': 1 }">Suivez tout le chemin de votre projet.</h1>
+      <p class="sub m-intro" :style="{ '--d': 2 }">
         De votre nom de domaine jusqu'à vos paiements : repérez ce qui bloque avant vos
         utilisateurs.
       </p>
-      <div class="ctas">
+      <div class="ctas m-intro" :style="{ '--d': 3 }">
         <a class="btn btn-light" href="#"><PixelIcon name="github" />Suivre le projet sur GitHub</a>
         <NuxtLink class="btn btn-dark" to="/#solution"
           >Voir la démo du chemin<PixelIcon name="arrow"
@@ -36,7 +36,7 @@ const marks = ['Vercel', 'Stripe', 'Cloudflare', 'Supabase', 'AWS', 'Resend']
       </div>
     </div>
 
-    <div class="strip">
+    <div class="strip m-intro" :style="{ '--d': 4 }">
       <div class="cell">
         <span class="pill"><span class="dot" aria-hidden="true"></span>Bientôt</span>
         <span>Gare de triage pour votre stack</span>
@@ -164,6 +164,34 @@ h1 {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+@keyframes bg-out {
+  to {
+    transform: translateY(5%) scale(1.12);
+  }
+}
+@keyframes copy-out {
+  to {
+    opacity: 0;
+    transform: translateY(-64px);
+  }
+}
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .hero {
+      view-timeline: --hero block;
+    }
+    .bg {
+      animation: bg-out linear forwards;
+      animation-timeline: --hero;
+      animation-range: exit;
+    }
+    .copy {
+      animation: copy-out linear forwards;
+      animation-timeline: --hero;
+      animation-range: exit 0% exit 70%;
+    }
+  }
 }
 @media (max-width: 820px) {
   .hero {

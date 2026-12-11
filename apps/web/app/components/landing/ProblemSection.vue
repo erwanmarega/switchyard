@@ -47,7 +47,7 @@ const cards = [
     </SectionHeader>
 
     <ul class="grid">
-      <li v-for="(c, i) in cards" :key="c.id" class="card">
+      <li v-for="(c, i) in cards" :key="c.id" class="card m-rise" :style="{ '--i': i % 3 }">
         <img
           class="bg"
           :src="`/img/card-${i + 1}.webp`"
@@ -315,6 +315,38 @@ const cards = [
   display: block;
   height: 100%;
   background: var(--status-warn);
+}
+
+@keyframes bg-in {
+  from {
+    transform: scale(1.15);
+  }
+}
+@keyframes ui-drift {
+  from {
+    transform: translateY(24px);
+  }
+  to {
+    transform: translateY(-8px);
+  }
+}
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .card {
+      view-timeline: --card block;
+    }
+    .bg {
+      transform-origin: bottom;
+      animation: bg-in linear both;
+      animation-timeline: --card;
+      animation-range: cover 0% cover 45%;
+    }
+    .ui {
+      animation: ui-drift linear both;
+      animation-timeline: --card;
+      animation-range: cover;
+    }
+  }
 }
 
 @media (max-width: 1000px) {

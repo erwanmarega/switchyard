@@ -50,6 +50,25 @@ import StackPath from './StackPath.vue'
   opacity: 0.6;
   font-size: 11px;
 }
+@keyframes expand {
+  from {
+    clip-path: inset(6% 6%);
+    transform: scale(0.96);
+  }
+  to {
+    clip-path: inset(0 0);
+    transform: scale(1);
+  }
+}
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .panel {
+      animation: expand linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 90%;
+    }
+  }
+}
 @media (max-width: 820px) {
   .panel {
     padding: 16px;

@@ -55,10 +55,16 @@ const message = computed(() =>
       role="img"
       aria-label="Graphe du chemin : Domaine, Cloudflare, Vercel, Base de données, et Stripe relié à Vercel"
     >
-      <g v-for="e in edges" :key="e.id" :class="['edge', edgeStatus(e.id)]">
+      <g
+        v-for="(e, i) in edges"
+        :key="e.id"
+        :class="['edge', edgeStatus(e.id)]"
+        :style="{ '--i': i }"
+      >
         <line class="ties" :x1="e.x1" :y1="e.y1" :x2="e.x2" :y2="e.y2" />
         <line
           class="rail"
+          pathLength="1"
           :x1="e.x1 + (e.h ? 0 : -4)"
           :y1="e.y1 + (e.h ? -4 : 0)"
           :x2="e.x2 + (e.h ? 0 : -4)"
@@ -66,6 +72,7 @@ const message = computed(() =>
         />
         <line
           class="rail"
+          pathLength="1"
           :x1="e.x1 + (e.h ? 0 : 4)"
           :y1="e.y1 + (e.h ? 4 : 0)"
           :x2="e.x2 + (e.h ? 0 : 4)"
@@ -76,7 +83,12 @@ const message = computed(() =>
         </text>
       </g>
 
-      <g v-for="n in nodes" :key="n.id" :class="['node', nodeStatus(n.id)]">
+      <g
+        v-for="(n, i) in nodes"
+        :key="n.id"
+        :class="['node', nodeStatus(n.id)]"
+        :style="{ '--i': i }"
+      >
         <rect :x="n.x - HW" :y="n.y - HH" :width="HW * 2" :height="HH * 2" />
         <circle class="lamp" :cx="n.x + HW - 12" :cy="n.y - HH + 12" r="5" />
         <text class="nlabel" :x="n.x" :y="n.y + 2" text-anchor="middle">{{ n.label }}</text>
@@ -206,6 +218,52 @@ svg {
 @keyframes blink {
   50% {
     opacity: 0.15;
+  }
+}
+
+@keyframes draw {
+  from {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes ties-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .mock {
+      view-timeline: --mock block;
+    }
+    .edge .rail {
+      animation: draw linear both;
+      animation-timeline: --mock;
+      animation-range: entry calc(10% + var(--i) * 8%) entry calc(55% + var(--i) * 8%);
+    }
+    .edge .ties {
+      animation: ties-in linear both;
+      animation-timeline: --mock;
+      animation-range: entry calc(35% + var(--i) * 8%) entry calc(75% + var(--i) * 6%);
+    }
+    .node {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: pop steps(4) both;
+      animation-timeline: --mock;
+      animation-range: entry calc(20% + var(--i) * 8%) entry calc(50% + var(--i) * 8%);
+    }
   }
 }
 

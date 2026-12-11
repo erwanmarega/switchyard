@@ -1,6 +1,12 @@
+<script setup>
+const quote = 'Quand un maillon casse, Switchyard vous montre où et pourquoi.'
+const words = quote.split(' ')
+</script>
+
 <template>
-  <section class="band" aria-label="Citation">
+  <section class="band m-host" aria-label="Citation">
     <img
+      class="m-parallax"
       :src="'/img/band-semaphore.webp'"
       alt=""
       aria-hidden="true"
@@ -10,7 +16,12 @@
       decoding="async"
     />
     <div class="shade" aria-hidden="true"></div>
-    <blockquote>Quand un maillon casse, Switchyard vous montre où et pourquoi.</blockquote>
+    <blockquote>
+      <template v-for="(w, i) in words" :key="i"
+        ><span class="w" :style="{ '--i': i }">{{ w }}</span
+        >{{ i < words.length - 1 ? ' ' : '' }}</template
+      >
+    </blockquote>
   </section>
 </template>
 
@@ -49,6 +60,20 @@ blockquote {
   margin-inline: max(40px, calc((100% - var(--frame)) / 2 + 40px));
   padding: 72px 0;
   width: auto;
+}
+@keyframes word {
+  from {
+    opacity: 0.15;
+  }
+}
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .w {
+      animation: word linear both;
+      animation-timeline: --m-host;
+      animation-range: cover calc(8% + var(--i) * 2.5%) cover calc(22% + var(--i) * 2.5%);
+    }
+  }
 }
 @media (max-width: 820px) {
   .band {

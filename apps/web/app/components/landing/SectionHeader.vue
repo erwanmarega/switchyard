@@ -7,8 +7,8 @@ defineProps({
 
 <template>
   <header class="head">
-    <h2 :id="id">{{ title }}</h2>
-    <p><slot /></p>
+    <h2 :id="id" class="m-wipe">{{ title }}</h2>
+    <p class="m-rise" :style="{ '--i': 2 }"><slot /></p>
   </header>
 </template>
 

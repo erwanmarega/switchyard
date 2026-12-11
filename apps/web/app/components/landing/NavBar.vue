@@ -1,16 +1,11 @@
 <script setup>
 import { ref } from 'vue'
 import { useAuth } from '~/composables/useAuth'
+import { landingLinks } from '~/utils/landing-nav'
 
 const { user } = useAuth()
 const open = ref(false)
-const links = [
-  { href: '/#probleme', label: 'Problème' },
-  { href: '/#solution', label: 'Solution' },
-  { href: '/#integrations', label: 'Intégrations' },
-  { href: '/#principes', label: 'Principes' },
-  { href: '/#feuille-de-route', label: 'Feuille de route' },
-]
+const links = landingLinks
 </script>
 
 <template>

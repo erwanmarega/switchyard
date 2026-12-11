@@ -1,0 +1,109 @@
+/*
+ * Scroll-driven motion (pure CSS). Base styles elsewhere are always the final visible state:
+ * browsers without animation-timeline support, and reduced-motion users, get the static page.
+ */
+
+:root {
+  /* Stagger unit: element i starts i * --m-step later in its view range (none on mobile). */
+  --m-step: 5%;
+}
+@media (max-width: 820px) {
+  :root {
+    --m-step: 0%;
+  }
+}
+
+@keyframes mo-intro {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+}
+@keyframes mo-rise {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+}
+@keyframes mo-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes mo-slide {
+  from {
+    opacity: 0;
+    transform: translateX(-28px);
+  }
+}
+/* Pixel typing wipe; negative insets keep descenders and glyph overhang unclipped. */
+@keyframes mo-wipe {
+  from {
+    clip-path: inset(-0.15em 100% -0.25em -0.05em);
+  }
+  to {
+    clip-path: inset(-0.15em -0.05em -0.25em -0.05em);
+  }
+}
+@keyframes mo-scan {
+  from {
+    clip-path: inset(0 0 100% 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+@keyframes mo-parallax {
+  from {
+    transform: translateY(-6%) scale(1.2);
+  }
+  to {
+    transform: translateY(6%) scale(1.2);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .m-intro {
+    animation: mo-intro 600ms ease-out both;
+    animation-delay: calc(var(--d, 0) * 80ms);
+  }
+}
+
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .m-rise,
+    .m-fade,
+    .m-slide {
+      animation-timing-function: linear;
+      animation-fill-mode: both;
+      animation-timeline: view();
+      animation-range: entry calc(var(--i, 0) * var(--m-step)) cover
+        calc(18% + var(--i, 0) * var(--m-step));
+    }
+    .m-rise {
+      animation-name: mo-rise;
+    }
+    .m-fade {
+      animation-name: mo-fade;
+    }
+    .m-slide {
+      animation-name: mo-slide;
+    }
+
+    .m-wipe {
+      animation: mo-wipe steps(14) both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 30%;
+    }
+
+    /* Host publishes a view timeline for its parallax image and scrubbed words. */
+    .m-host {
+      view-timeline: --m-host block;
+    }
+    .m-parallax {
+      animation: mo-parallax linear both;
+      animation-timeline: --m-host;
+      animation-range: cover;
+    }
+  }
+}

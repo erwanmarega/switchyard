@@ -27,7 +27,7 @@ const rows = [
         </tr>
       </thead>
       <tbody>
-        <tr v-for="r in rows" :key="r[0]">
+        <tr v-for="(r, i) in rows" :key="r[0]" class="m-slide" :style="{ '--i': i }">
           <th scope="row">{{ r[0] }}</th>
           <td>{{ r[1] }}</td>
         </tr>

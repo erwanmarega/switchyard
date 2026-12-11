@@ -1,6 +1,7 @@
 <template>
-  <section id="contribuer" class="cta" aria-labelledby="cta-title">
+  <section id="contribuer" class="cta m-host" aria-labelledby="cta-title">
     <img
+      class="m-parallax"
       :src="'/img/cta-yard.webp'"
       alt=""
       aria-hidden="true"
@@ -11,12 +12,12 @@
     />
     <div class="shade" aria-hidden="true"></div>
     <div class="copy">
-      <h2 id="cta-title">Montez à bord.</h2>
-      <p>
+      <h2 id="cta-title" class="m-wipe">Montez à bord.</h2>
+      <p class="m-rise" :style="{ '--i': 1 }">
         Le projet n'en est qu'au début : les idées, retours et propositions d'intégrations sont les
         bienvenus. Ouvrez une issue pour en discuter.
       </p>
-      <div class="ctas">
+      <div class="ctas m-rise" :style="{ '--i': 2 }">
         <a class="btn btn-light" href="#"><PixelIcon name="issue" />Ouvrir une issue</a>
         <a class="btn btn-dark" href="#"><PixelIcon name="github" />Suivre sur GitHub</a>
       </div>
