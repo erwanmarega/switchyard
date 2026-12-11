@@ -99,6 +99,7 @@ export function createCheckScheduler(options: CheckSchedulerOptions): CheckSched
         due.projectId,
         due.connectionId,
         results,
+        { config: connection.config, secrets: connection.secrets },
       )
       logger.info('checks recorded', {
         ...ids,

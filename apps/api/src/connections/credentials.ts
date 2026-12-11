@@ -84,6 +84,37 @@ export function openConnectionSecrets(
   return openJson(box, sealed, connectionAad(connectionId, userId))
 }
 
+/**
+ * For a credentials replacement: fills the integration's secret fields absent from `submitted`
+ * with the values currently stored (providers often show a secret only once). Submitted values
+ * win and only declared secret fields are taken from `sealed`. When there is nothing stored or it
+ * cannot be opened, `submitted` is returned unchanged so validation asks for the missing fields.
+ * Never throws, and decrypted values never leave this function except in the returned object.
+ */
+export function withStoredSecrets(
+  box: SecretBox,
+  integration: Readonly<Integration>,
+  submitted: Readonly<Record<string, string>>,
+  sealed: string | null,
+  connectionId: string,
+  userId: string,
+): Record<string, string> {
+  const missing = secretFieldKeys(integration).filter((key) => !Object.hasOwn(submitted, key))
+  if (sealed === null || missing.length === 0) return { ...submitted }
+  let stored: Record<string, unknown>
+  try {
+    stored = openConnectionSecrets(box, sealed, connectionId, userId)
+  } catch {
+    return { ...submitted }
+  }
+  const merged = { ...submitted }
+  for (const key of missing) {
+    const value = Object.hasOwn(stored, key) ? stored[key] : undefined
+    if (typeof value === 'string') merged[key] = value
+  }
+  return merged
+}
+
 export function secretFieldKeys(integration: Readonly<Integration>): string[] {
   return integration.credentialsSchema.filter((f) => f.secret).map((f) => f.key)
 }

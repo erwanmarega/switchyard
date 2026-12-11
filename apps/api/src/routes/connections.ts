@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import type { FastifyPluginAsync } from 'fastify'
 import { z } from 'zod'
-import { CredentialsError, secretFieldKeys, splitCredentials } from '../connections/credentials.js'
+import {
+  CredentialsError,
+  secretFieldKeys,
+  splitCredentials,
+  withStoredSecrets,
+} from '../connections/credentials.js'
 import type { SecretBox } from '../crypto/secrets.js'
 import type { IntegrationRegistry } from '../integrations/registry.js'
 import { LimitError, type ConnectionRecord, type Store } from '../store/types.js'
@@ -114,16 +119,22 @@ export const connectionRoutes =
           const integration = registry.get(existing.integrationId)
           if (!integration) return reply.code(400).send({ error: UNKNOWN_INTEGRATION })
           try {
+            // Secrets omitted by the client keep their stored value (providers show them once).
+            const sealed = existing.hasSecrets
+              ? await store.getConnectionSecrets(userId, p.projectId, existing.id)
+              : null
+            const submitted = withStoredSecrets(
+              box,
+              integration,
+              data.credentials,
+              sealed,
+              existing.id,
+              userId,
+            )
             // Re-sealed under the same connection id (it is bound into the AAD).
             patch = {
               label: data.label,
-              credentials: splitCredentials(
-                box,
-                integration,
-                data.credentials,
-                existing.id,
-                userId,
-              ),
+              credentials: splitCredentials(box, integration, submitted, existing.id, userId),
             }
           } catch (err) {
             if (err instanceof CredentialsError) return sendInvalid(reply, err.issues)

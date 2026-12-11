@@ -213,6 +213,11 @@ export function createPostgresStore(sql: Sql): Store {
             set config = ${tx.json(patch.credentials.config)}, secrets = ${patch.credentials.secrets},
               next_check_at = now()
             where id = ${connectionId} and project_id = ${projectId} and user_id = ${userId}`
+          // Results computed with the old credentials must not outlive them.
+          await tx`
+            delete from switchyard.check_results
+            where connection_id = ${connectionId} and project_id = ${projectId}
+              and user_id = ${userId}`
         }
         const rows = await selectConnection(tx, userId, projectId, connectionId)
         return rows[0] ? toConnection(rows[0]) : null
@@ -262,12 +267,22 @@ export function createPostgresStore(sql: Sql): Store {
         } satisfies RunnableConnection
       }),
 
-    insertCheckResults: async (userId, projectId, connectionId, results) => {
+    insertCheckResults: async (userId, projectId, connectionId, results, expected) => {
       try {
         return await withUser(userId, async (tx) => {
-          if ((await selectConnection(tx, userId, projectId, connectionId)).length === 0) {
-            return false
-          }
+          // `for share` blocks a concurrent credential update until this insert commits.
+          const current = expected
+            ? await tx`
+                select 1 from switchyard.connections
+                where id = ${connectionId} and project_id = ${projectId} and user_id = ${userId}
+                  and secrets is not distinct from ${expected.secrets}
+                  and config = ${tx.json(expected.config)}
+                for share`
+            : await tx`
+                select 1 from switchyard.connections
+                where id = ${connectionId} and project_id = ${projectId} and user_id = ${userId}
+                for share`
+          if (current.length === 0) return false
           if (results.length > 0) {
             const rows = results.map((r: NewCheckResult) => ({
               user_id: userId,

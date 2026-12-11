@@ -7,8 +7,12 @@ import type {
 } from '@switchyard/plugin-sdk'
 import { describe, expect, it, vi } from 'vitest'
 import { createReadJson, runConnectionChecks } from '../src/checks/run-connection.js'
-import { splitCredentials } from '../src/connections/credentials.js'
-import { createSecretBox } from '../src/crypto/secrets.js'
+import {
+  connectionAad,
+  splitCredentials,
+  withStoredSecrets,
+} from '../src/connections/credentials.js'
+import { createSecretBox, sealJson } from '../src/crypto/secrets.js'
 import type { RunnableConnection } from '../src/store/types.js'
 import { testConfig } from './helpers.js'
 
@@ -591,5 +595,52 @@ describe('runConnectionChecks', () => {
       fail()
       await expect(pending).resolves.toBeUndefined()
     })
+  })
+})
+
+describe('withStoredSecrets', () => {
+  const integration = integrationOf([])
+  const sealedWith = (blob: Record<string, string>, user = USER) =>
+    splitCredentials(
+      box,
+      { ...integration, credentialsSchema: [{ key: 'token', label: 'T', secret: true }] },
+      blob,
+      CONN,
+      user,
+    ).secrets
+
+  it('fills an omitted secret from the stored one', () => {
+    const sealed = sealedWith({ token: TOKEN })
+    expect(withStoredSecrets(box, integration, { teamId: 't' }, sealed, CONN, USER)).toEqual({
+      teamId: 't',
+      token: TOKEN,
+    })
+  })
+
+  it('keeps a submitted secret over the stored one', () => {
+    const sealed = sealedWith({ token: TOKEN })
+    expect(withStoredSecrets(box, integration, { token: 'new' }, sealed, CONN, USER)).toEqual({
+      token: 'new',
+    })
+  })
+
+  it('only merges declared secret fields', () => {
+    const forged = sealJson(
+      box,
+      { token: TOKEN, teamId: 'x', evil: 'y' },
+      connectionAad(CONN, USER),
+    )
+    expect(withStoredSecrets(box, integration, {}, forged, CONN, USER)).toEqual({ token: TOKEN })
+  })
+
+  it('returns the submitted credentials when nothing is stored or it is unreadable', () => {
+    expect(withStoredSecrets(box, integration, { teamId: 't' }, null, CONN, USER)).toEqual({
+      teamId: 't',
+    })
+    const other = sealedWith({ token: TOKEN }, 'someone-else')
+    expect(withStoredSecrets(box, integration, { teamId: 't' }, other, CONN, USER)).toEqual({
+      teamId: 't',
+    })
+    expect(withStoredSecrets(box, integration, {}, 'garbage', CONN, USER)).toEqual({})
   })
 })

@@ -56,6 +56,9 @@ const publicResult = (r: StoredResult): CheckResultRecord => ({
   checkedAt: r.checkedAt,
 })
 
+const sortedEntries = (o: Record<string, string>) =>
+  Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+
 const byCreation = (a: { seq: number }, b: { seq: number }) => a.seq - b.seq
 const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
@@ -189,6 +192,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): MemoryStore
         c.config = { ...patch.credentials.config }
         c.secrets = patch.credentials.secrets
         c.nextCheckAt = schedulerNow()
+        dropResults((r) => r.connectionId === connectionId)
       }
       c.updatedAt = now()
       return publicConnection(c)
@@ -217,8 +221,17 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): MemoryStore
         secrets: c.secrets,
       }
     },
-    async insertCheckResults(userId, projectId, connectionId, input: NewCheckResult[]) {
-      if (!connection(userId, projectId, connectionId)) return false
+    async insertCheckResults(userId, projectId, connectionId, input: NewCheckResult[], expected) {
+      const c = connection(userId, projectId, connectionId)
+      if (!c) return false
+      if (
+        expected &&
+        (c.secrets !== expected.secrets ||
+          JSON.stringify(sortedEntries(c.config)) !==
+            JSON.stringify(sortedEntries(expected.config)))
+      ) {
+        return false
+      }
       for (const r of input) {
         results.push({
           userId,

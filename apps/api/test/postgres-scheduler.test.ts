@@ -318,6 +318,59 @@ describe.skipIf(!url)('postgres check runner', () => {
       expect(await store.insertCheckResults(c.user, c.projectId, c.id, [result('a')])).toBe(false)
     })
 
+    it('deletes the results of a connection whose credentials change, not of others', async () => {
+      const c = await connection()
+      const other = await connection()
+      await store.insertCheckResults(c.user, c.projectId, c.id, [result('a')])
+      await store.insertCheckResults(other.user, other.projectId, other.id, [result('a')])
+      await store.updateConnection(c.user, c.projectId, c.id, { label: 'renamed' })
+      expect(await store.latestCheckResults(c.user, c.projectId)).toHaveLength(1)
+      const sealed = splitCredentials(
+        box,
+        integration,
+        { account: 'new', apiKey: 'sk_z_9999' },
+        c.id,
+        c.user,
+      )
+      await store.updateConnection(c.user, c.projectId, c.id, { credentials: sealed })
+      expect(await store.latestCheckResults(c.user, c.projectId)).toEqual([])
+      expect(await store.latestCheckResults(other.user, other.projectId)).toHaveLength(1)
+    })
+
+    it('drops results computed with stale credentials, accepts the current snapshot', async () => {
+      const c = await connection()
+      const snapshot = (await store.getConnectionForRun(c.user, c.projectId, c.id))!
+      const sealed = splitCredentials(
+        box,
+        integration,
+        { account: 'acme', apiKey: 'sk_x_1234' },
+        c.id,
+        c.user,
+      )
+      // Same plaintext, but a fresh IV: the sealed value differs.
+      await store.updateConnection(c.user, c.projectId, c.id, { credentials: sealed })
+      expect(
+        await store.insertCheckResults(c.user, c.projectId, c.id, [result('a')], snapshot),
+      ).toBe(false)
+      expect(await store.latestCheckResults(c.user, c.projectId)).toEqual([])
+
+      const fresh = (await store.getConnectionForRun(c.user, c.projectId, c.id))!
+      expect(await store.insertCheckResults(c.user, c.projectId, c.id, [result('a')], fresh)).toBe(
+        true,
+      )
+      expect(await store.latestCheckResults(c.user, c.projectId)).toHaveLength(1)
+    })
+
+    it('drops results when only the config changed since the snapshot', async () => {
+      const c = await connection()
+      const snapshot = (await store.getConnectionForRun(c.user, c.projectId, c.id))!
+      await sql`update switchyard.connections set config = '{"account":"other"}'::jsonb
+                where id = ${c.id}`
+      expect(
+        await store.insertCheckResults(c.user, c.projectId, c.id, [result('a')], snapshot),
+      ).toBe(false)
+    })
+
     it('removes results with their connection (cascade)', async () => {
       const c = await connection()
       await store.insertCheckResults(c.user, c.projectId, c.id, [result('a')])

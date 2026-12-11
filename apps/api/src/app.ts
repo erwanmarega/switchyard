@@ -158,7 +158,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     integrations: registry.list().map((i) => ({
       id: i.id,
       name: i.name,
-      checks: i.checks.map((c) => c.id),
+      checks: i.checks.map((c) => ({ id: c.id, title: c.title })),
       credentialsSchema: i.credentialsSchema.map((f) => ({
         key: f.key,
         label: f.label,

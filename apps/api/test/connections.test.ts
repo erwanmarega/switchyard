@@ -1,8 +1,13 @@
 import type { FastifyInstance } from 'fastify'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { openConnectionSecrets } from '../src/connections/credentials.js'
+import {
+  connectionAad,
+  openConnectionSecrets,
+  splitCredentials,
+} from '../src/connections/credentials.js'
+import { sealJson } from '../src/crypto/secrets.js'
 import { USER_ID, makeSigner, type Signer } from './helpers.js'
-import { bearer, routesApp, uid } from './support/routes.js'
+import { bearer, fakeIntegration, routesApp, uid } from './support/routes.js'
 
 const OTHER_ID = uid()
 const SECRET = 'tok_SUPER_SECRET_value_123'
@@ -283,6 +288,114 @@ describe('connections: update and delete', () => {
     expect(openConnectionSecrets(ctx.box, after, connection.id, USER_ID)).toEqual({ token: NEW })
   })
 
+  const patchCreds = (pid: string, id: string, credentials: object) =>
+    app.inject({
+      method: 'PATCH',
+      url: `/api/projects/${pid}/connections/${id}`,
+      headers: a,
+      payload: { credentials },
+    })
+
+  it('keeps the stored secret when it is omitted and updates the config', async () => {
+    const pid = await newProject()
+    const { connection } = (await connect(pid, validBody())).json()
+    const res = await patchCreds(pid, connection.id, { teamId: 'team_9' })
+    expect(res.statusCode).toBe(200)
+    expect(res.json().connection).toMatchObject({ config: { teamId: 'team_9' } })
+    expect(res.json().connection.secretFields).toEqual(['token'])
+    expect(res.body).not.toContain(SECRET)
+    const after = ctx.store.rawSecrets(connection.id)!
+    expect(openConnectionSecrets(ctx.box, after, connection.id, USER_ID)).toEqual({ token: SECRET })
+  })
+
+  it('replaces the secret when a new one is submitted', async () => {
+    const pid = await newProject()
+    const { connection } = (await connect(pid, validBody())).json()
+    const res = await patchCreds(pid, connection.id, { token: 'tok_NEW_1', teamId: 'team_1' })
+    expect(res.statusCode).toBe(200)
+    const after = ctx.store.rawSecrets(connection.id)!
+    expect(openConnectionSecrets(ctx.box, after, connection.id, USER_ID)).toEqual({
+      token: 'tok_NEW_1',
+    })
+  })
+
+  it('asks for the secret again when the stored one cannot be decrypted', async () => {
+    const pid = await newProject()
+    const { connection } = (await connect(pid, validBody())).json()
+    // Sealed for another user: the AAD does not match, so opening fails.
+    const foreign = splitCredentials(
+      ctx.box,
+      fakeIntegration,
+      { token: 'tok_FOREIGN_77', teamId: 'team_1' },
+      connection.id,
+      OTHER_ID,
+    )
+    await ctx.store.updateConnection(USER_ID, pid, connection.id, { credentials: foreign })
+    const res = await patchCreds(pid, connection.id, { teamId: 'team_2' })
+    expect(res.statusCode).toBe(400)
+    expect(JSON.stringify(res.json())).toContain('Champ requis.')
+    expect(JSON.stringify(res.json())).toContain('credentials.token')
+    expect(res.body).not.toContain('tok_FOREIGN_77')
+    expect(ctx.store.rawSecrets(connection.id)).toBe(foreign.secrets)
+  })
+
+  it('does not merge unknown keys of the stored blob', async () => {
+    const pid = await newProject()
+    const { connection } = (await connect(pid, validBody())).json()
+    const forged = sealJson(
+      ctx.box,
+      { token: SECRET, teamId: 'from_blob', extra: 'x' },
+      connectionAad(connection.id, USER_ID),
+    )
+    await ctx.store.updateConnection(USER_ID, pid, connection.id, {
+      credentials: { config: { teamId: 'team_1' }, secrets: forged },
+    })
+    const res = await patchCreds(pid, connection.id, { teamId: 'team_3' })
+    expect(res.statusCode).toBe(200)
+    expect(res.json().connection.config).toEqual({ teamId: 'team_3' })
+    const after = ctx.store.rawSecrets(connection.id)!
+    expect(openConnectionSecrets(ctx.box, after, connection.id, USER_ID)).toEqual({ token: SECRET })
+  })
+
+  const row = {
+    checkId: 'x',
+    status: 'error' as const,
+    message: 'm',
+    details: null,
+    checkedAt: new Date().toISOString(),
+  }
+
+  it('drops the stored results on a credentials update but not on a rename', async () => {
+    const pid = await newProject()
+    const { connection } = (await connect(pid, validBody())).json()
+    const other = (await connect(pid, validBody())).json().connection
+    await ctx.store.insertCheckResults(USER_ID, pid, connection.id, [row])
+    await ctx.store.insertCheckResults(USER_ID, pid, other.id, [row])
+    await app.inject({
+      method: 'PATCH',
+      url: `/api/projects/${pid}/connections/${connection.id}`,
+      headers: a,
+      payload: { label: 'Renamed' },
+    })
+    expect(await ctx.store.latestCheckResults(USER_ID, pid)).toHaveLength(2)
+    await patchCreds(pid, connection.id, { teamId: 'team_2' })
+    const left = await ctx.store.latestCheckResults(USER_ID, pid)
+    expect(left?.map((r) => r.connectionId)).toEqual([other.id])
+  })
+
+  it('drops results written by a run that used the old credentials', async () => {
+    const pid = await newProject()
+    const { connection } = (await connect(pid, validBody())).json()
+    const snapshot = (await ctx.store.getConnectionForRun(USER_ID, pid, connection.id))!
+    await patchCreds(pid, connection.id, { teamId: 'team_1' })
+    expect(await ctx.store.insertCheckResults(USER_ID, pid, connection.id, [row], snapshot)).toBe(
+      false,
+    )
+    expect(await ctx.store.latestCheckResults(USER_ID, pid)).toEqual([])
+    const fresh = (await ctx.store.getConnectionForRun(USER_ID, pid, connection.id))!
+    expect(await ctx.store.insertCheckResults(USER_ID, pid, connection.id, [row], fresh)).toBe(true)
+  })
+
   it('rejects an invalid credentials patch without values and keeps the old secret', async () => {
     const pid = await newProject()
     const { connection } = (await connect(pid, validBody())).json()
@@ -396,6 +509,15 @@ describe('connections: update and delete', () => {
 })
 
 describe('GET /api/integrations', () => {
+  it('lists checks with id and title', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/integrations', headers: a })
+    const fake = res.json().integrations.find((i: { id: string }) => i.id === 'fake')
+    for (const c of fake.checks) {
+      expect(Object.keys(c).sort()).toEqual(['id', 'title'])
+      expect(typeof c.title).toBe('string')
+    }
+  })
+
   it('includes credentialsSchema with secret flags', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/integrations', headers: a })
     expect(res.statusCode).toBe(200)

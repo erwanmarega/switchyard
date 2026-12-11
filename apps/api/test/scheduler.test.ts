@@ -130,8 +130,10 @@ describe('check scheduler', () => {
     await s.scheduler.tick()
     const sealed = splitCredentials(box, integration, { token: 'new_token_value' }, c.id, c.user)
     await s.store.updateConnection(c.user, c.projectId, c.id, { credentials: sealed })
+    // The results computed with the old credentials are dropped.
+    expect(s.store.rawResults(c.id)).toHaveLength(0)
     await s.scheduler.tick()
-    expect(s.store.rawResults(c.id)).toHaveLength(2)
+    expect(s.store.rawResults(c.id)).toHaveLength(1)
   })
 
   it('skips a connection deleted between the claim and the run', async () => {

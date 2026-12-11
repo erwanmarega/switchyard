@@ -35,7 +35,10 @@ export interface NewConnection {
 
 export interface ConnectionPatch {
   label?: string
-  /** Both must be provided together: credentials are replaced as a whole. */
+  /**
+   * Both must be provided together: credentials are replaced as a whole. Also deletes the
+   * connection's stored check results, which were computed with the old credentials.
+   */
   credentials?: { config: Record<string, string>; secrets: string | null }
 }
 
@@ -93,6 +96,9 @@ export interface RunnableConnection {
   /** Sealed ciphertext, or null when the integration has no secret field. */
   secrets: string | null
 }
+
+/** The credentials a run was started with (sealed secrets, as returned by `getConnectionForRun`). */
+export type CredentialsSnapshot = Pick<RunnableConnection, 'config' | 'secrets'>
 
 /** A sanitized check result, ready to store (secrets already redacted by the runner). */
 export interface NewCheckResult {
@@ -167,7 +173,10 @@ export interface Store {
   ): Promise<ConnectionRecord | null>
   /** Nodes bound to the connection are detached (`connectionId` becomes null). */
   deleteConnection(userId: string, projectId: string, connectionId: string): Promise<boolean>
-  /** INTERNAL (future check runner): sealed ciphertext. Must never be used by a route. */
+  /**
+   * INTERNAL: sealed ciphertext. The only route use is merging omitted secret fields server-side
+   * when credentials are replaced (see `withStoredSecrets`); it is never returned or logged.
+   */
   getConnectionSecrets(
     userId: string,
     projectId: string,
@@ -182,12 +191,16 @@ export interface Store {
     projectId: string,
     connectionId: string,
   ): Promise<RunnableConnection | null>
-  /** Records the results of one run. False when the connection no longer exists. */
+  /**
+   * Records the results of one run. False when the connection no longer exists or, when `expected`
+   * is given, when its credentials changed since the run loaded them (stale results are dropped).
+   */
   insertCheckResults(
     userId: string,
     projectId: string,
     connectionId: string,
     results: NewCheckResult[],
+    expected?: CredentialsSnapshot,
   ): Promise<boolean>
   /** Latest result per (connection, check) of the project. Null when the project does not exist. */
   latestCheckResults(userId: string, projectId: string): Promise<CheckResultRecord[] | null>
