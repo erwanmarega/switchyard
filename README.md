@@ -54,8 +54,9 @@ Première version :
 | Vercel     | Statut des déploiements, variables d'environnement manquantes entre environnements |
 | Stripe     | Webhooks en échec, endpoints désactivés                                            |
 | Cloudflare | Enregistrements DNS, expiration des certificats                                    |
+| Railway    | Déploiements en échec ou plantés, services arrêtés                                 |
 
-Ensuite, selon les besoins et les contributions : AWS, Supabase, Railway, Netlify, GitHub Actions, Resend, registrars de domaines...
+Ensuite, selon les besoins et les contributions : AWS, Supabase, Netlify, GitHub Actions, Resend, registrars de domaines...
 
 ## Principes
 
@@ -122,7 +123,8 @@ Le bleu a aussi un rôle fonctionnel : neutre, il ne se confond pas avec les **c
 - [ ] Affichage du graphe du projet
 - [x] Intégration Vercel
 - [ ] Intégration Stripe
-- [ ] Intégration Cloudflare
+- [x] Intégration Cloudflare
+- [x] Intégration Railway
 - [ ] Alertes (webhook Discord/Slack, email)
 - [ ] Historique des vérifications
 - [ ] Image Docker et documentation d'installation
@@ -205,6 +207,32 @@ Vérifications, toutes les `CHECK_INTERVAL_SECONDS` :
 - créez un token limité à **une seule équipe** (ou à un seul projet si votre offre le permet), jamais un token « Full Account » ;
 - choisissez une **date d'expiration** et renouvelez-le ;
 - gardez à l'esprit que les noms des variables manquantes (par exemple `STRIPE_SECRET_KEY`) sont visibles dans le résultat par toute personne ayant accès au projet Switchyard.
+
+### Intégration Cloudflare
+
+Une connexion Cloudflare demande :
+
+- **Token API** (secret, chiffré au repos) : _My Profile → API Tokens → Create Token → Custom token_, limité à la zone voulue, avec uniquement les permissions **Zone → Zone → Read**, **Zone → DNS → Read** et **Zone → SSL and Certificates → Read**. Cloudflare permet un vrai token en lecture seule : n'en donnez pas d'autre.
+- **Zone** : l'id de la zone (32 caractères hexadécimaux), visible dans la page _Overview_ du domaine.
+- **Nom DNS à vérifier** (facultatif) : le nom à contrôler, par défaut le domaine de la zone.
+- **Cible attendue** (facultatif) : la cible CNAME ou l'IP vers laquelle ce nom doit pointer (ex. `cname.vercel-dns.com`).
+
+| Vérification       | Résultat                                                                                                                                       |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Zone active        | `ok` si la zone est active ; `warning` si elle est en pause ou pas encore activée ; `error` si elle n'utilise plus les serveurs Cloudflare     |
+| Certificat SSL     | `ok` s'il expire dans 14 jours ou plus ; `warning` en dessous ou si un certificat est en échec ; `error` s'il a expiré ou si aucun n'est actif |
+| Enregistrement DNS | `error` si le nom n'a aucun enregistrement A, AAAA ou CNAME, ou s'il ne pointe pas vers la cible attendue                                      |
+
+### Intégration Railway
+
+Une connexion Railway demande un **token de projet** (secret, chiffré au repos) : _Project → Settings → Tokens_, créé pour l'environnement à surveiller (souvent `production`). Le projet et l'environnement sont déduits du token.
+
+| Vérification                  | Résultat                                                                                                              |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Déploiements des services     | `error` si le dernier déploiement d'un service a échoué ou planté ; `warning` s'il est en cours depuis plus de 30 min |
+| Services arrêtés ou supprimés | `warning` avec la liste des services sans déploiement actif (supprimé, ignoré ou jamais déployé)                      |
+
+**Railway ne propose pas de token en lecture seule** : le token de projet est le plus restreint (un projet, un environnement), mais il peut aussi déployer ou modifier les services. L'API Railway étant en GraphQL, l'intégration a besoin du `POST` vers `backboard.railway.com` ; les requêtes envoyées sont des constantes du code, sans aucune mutation. Chaque passage fait 2 requêtes : sur l'offre gratuite (100 requêtes par heure), gardez `CHECK_INTERVAL_SECONDS` à 300 ou plus.
 
 ### Workspaces
 
