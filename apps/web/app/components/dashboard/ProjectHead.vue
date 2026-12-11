@@ -73,12 +73,12 @@ const relative = computed(() => {
         disabled
         aria-disabled="true"
         aria-describedby="recheck-note"
-        title="Bientôt : vérifications réelles"
+        title="Bientôt : vérification à la demande"
       >
         <PixelIcon name="refresh" />Revérifier
       </button>
-      <span id="recheck-note" class="sr-only">Bientôt : vérifications réelles</span>
-      <a href="#integrations" class="btn signal"><PixelIcon name="plus" />Ajouter un outil</a>
+      <span id="recheck-note" class="sr-only">Bientôt : vérification à la demande</span>
+      <a href="#connections" class="btn signal"><PixelIcon name="plus" />Ajouter un outil</a>
     </div>
   </section>
 </template>

@@ -1,5 +1,12 @@
 <script setup lang="ts">
-// "Vide" screen: no tool connected yet. Every action leads to the integrations section below.
+// "Vide" screen: nothing here yet. By default every action leads to the integrations section below;
+// the title, description and actions can be overridden, and the starter stations hidden.
+withDefaults(defineProps<{ title?: string; description?: string; showStarters?: boolean }>(), {
+  title: 'Connecte ton premier outil',
+  description:
+    "Chaque outil devient une gare sur la ligne de ton projet. Commence par le domaine ou l'hébergement : Switchyard trace les voies et vérifie chaque connexion.",
+  showStarters: true,
+})
 const starters = ['Domaine', 'Cloudflare', 'Vercel', 'Supabase', 'Stripe', 'Resend', 'AWS']
 </script>
 
@@ -11,19 +18,19 @@ const starters = ['Domaine', 'Cloudflare', 'Vercel', 'Supabase', 'Stripe', 'Rese
       class="hero"
     />
     <div class="copy">
-      <h2 id="empty-title">Connecte ton premier outil</h2>
-      <p>
-        Chaque outil devient une gare sur la ligne de ton projet. Commence par le domaine ou
-        l'hébergement : Switchyard trace les voies et vérifie chaque connexion.
-      </p>
+      <h2 id="empty-title">{{ title }}</h2>
+      <p>{{ description }}</p>
     </div>
     <div class="actions">
-      <a href="#integrations" class="btn signal"><PixelIcon name="plus" />Ajouter un outil</a>
-      <a href="#integrations" class="btn outline"
-        ><PixelIcon name="book" />Lire le guide d'installation</a
-      >
+      <slot name="actions">
+        <a href="#integrations" class="btn signal"><PixelIcon name="plus" />Ajouter un outil</a>
+        <a href="#integrations" class="btn outline"
+          ><PixelIcon name="book" />Lire le guide d'installation</a
+        >
+      </slot>
     </div>
-    <div class="starters">
+    <slot />
+    <div v-if="showStarters" class="starters">
       <span class="label">OU CHOISIS UNE GARE DE DÉPART</span>
       <ul>
         <li v-for="name in starters" :key="name">

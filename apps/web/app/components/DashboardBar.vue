@@ -40,7 +40,9 @@ async function onLogout() {
       </NuxtLink>
       <template v-if="project">
         <span class="sep" aria-hidden="true">/</span>
-        <span class="project">{{ project }}</span>
+        <NuxtLink to="/dashboard" class="project" aria-label="Retour à mes projets">{{
+          project
+        }}</NuxtLink>
       </template>
     </div>
     <div class="account">
@@ -84,12 +86,17 @@ async function onLogout() {
   font-size: 18px;
   font-weight: 600;
 }
+.project:hover {
+  text-decoration: underline;
+}
 .sep {
   color: var(--dash-faint);
 }
 .project {
   font-family: var(--font-mono);
   font-size: 14px;
+  color: inherit;
+  text-decoration: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

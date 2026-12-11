@@ -77,7 +77,9 @@ const action = computed(() => {
               <path d="M4 2h6v6M10 2L3 9" stroke="currentColor" stroke-width="1.4" fill="none" />
             </svg>
           </a>
-          <span class="checked">Vérifié à {{ formatClock(diagnostic.checkedAt) }}</span>
+          <span v-if="diagnostic.checkedAt" class="checked"
+            >Vérifié à {{ formatClock(diagnostic.checkedAt) }}</span
+          >
         </div>
       </section>
 

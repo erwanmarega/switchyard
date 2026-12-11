@@ -1,12 +1,11 @@
 <script setup lang="ts">
-export interface IntegrationSummary {
-  id: string
-  name: string
-  checks: string[]
-}
+import type { ApiIntegration } from '~/utils/api-types'
+
+/** @deprecated Use `ApiIntegration` from `~/utils/api-types`. */
+export type IntegrationSummary = ApiIntegration
 
 defineProps<{
-  integrations: IntegrationSummary[] | undefined
+  integrations: ApiIntegration[] | undefined
   loading: boolean
   failed: boolean
 }>()
@@ -30,7 +29,7 @@ defineProps<{
         <h3>{{ i.name }}</h3>
         <p class="count">{{ i.checks.length }} vérification(s)</p>
         <ul v-if="i.checks.length" class="checks">
-          <li v-for="c in i.checks" :key="c">{{ c }}</li>
+          <li v-for="c in i.checks" :key="c.id">{{ c.title }}</li>
         </ul>
       </li>
     </ul>

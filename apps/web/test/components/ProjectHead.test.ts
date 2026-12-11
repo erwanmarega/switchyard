@@ -55,15 +55,15 @@ describe('ProjectHead', () => {
     expect(wrapper.text()).toContain("Projet créé aujourd'hui")
   })
 
-  it('disables Revérifier and links "Ajouter un outil" to the integrations', () => {
+  it('disables Revérifier and links "Ajouter un outil" to the connections', () => {
     const wrapper = mountHead()
     const recheck = wrapper.find('button')
     expect(recheck.text()).toBe('Revérifier')
     expect(recheck.attributes('disabled')).toBeDefined()
     expect(recheck.attributes('aria-disabled')).toBe('true')
-    expect(recheck.attributes('title')).toBe('Bientôt : vérifications réelles')
+    expect(recheck.attributes('title')).toBe('Bientôt : vérification à la demande')
     const add = wrapper.find('a')
     expect(add.text()).toBe('Ajouter un outil')
-    expect(add.attributes('href')).toBe('#integrations')
+    expect(add.attributes('href')).toBe('#connections')
   })
 })
