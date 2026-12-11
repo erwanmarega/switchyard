@@ -1,6 +1,7 @@
 import type { Integration } from '@switchyard/plugin-sdk'
 import { cloudflareIntegration } from './cloudflare.js'
 import { exampleIntegration } from './example.js'
+import { railwayIntegration } from './railway.js'
 import { vercelIntegration } from './vercel.js'
 
 export class IntegrationRegistry {
@@ -27,5 +28,6 @@ export function createDefaultRegistry(): IntegrationRegistry {
   registry.register(exampleIntegration)
   registry.register(vercelIntegration)
   registry.register(cloudflareIntegration)
+  registry.register(railwayIntegration)
   return registry
 }

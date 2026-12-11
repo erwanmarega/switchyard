@@ -297,7 +297,7 @@ export function createVercelIntegration({ now = () => Date.now() }: VercelIntegr
       },
       {
         key: 'teamId',
-        label: 'Équipe (id, facultatif)',
+        label: 'Équipe (id)',
         secret: false,
         optional: true,
         pattern: TEAM_ID_PATTERN,
