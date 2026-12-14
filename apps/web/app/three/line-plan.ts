@@ -1,11 +1,15 @@
 import {
   BoxGeometry,
   BufferGeometry,
+  Color,
   CylinderGeometry,
   DoubleSide,
+  InstancedMesh,
   Material,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
+  Object3D,
   OrthographicCamera,
   PlaneGeometry,
   Raycaster,
@@ -45,6 +49,8 @@ export interface LinePlanController {
 // Tunables.
 const BLUE = 0x1b3a8c
 const PAPER = 0xf4f1e8
+/** Navy ink for the locomotive's iron parts (wheels, chassis, chimney, roof). */
+const INK = 0x0b1640
 const RED = 0xc0392b
 const STATUS_COLORS: Record<CheckStatus, [light: number, dark: number]> = {
   ok: [0x2f7d4a, 0x1f5a34],
@@ -60,17 +66,39 @@ const AZIM_LIMIT = 60
 const ELEV_MIN = 28
 const ELEV_MAX = 89
 /** World units of horizontal / vertical margin around the bounds (room for labels and tags). */
-const PAD_X = 1.6
-const PAD_Z = 2
+const PAD_X = 1.2
+const PAD_Z = 0.8
 const MIN_SPAN_X = 6
 const MIN_SPAN_Z = 3
-/** Extra world units of ground tint around the padded bounds. */
-const TINT_MARGIN_X = 2.6
-const TINT_MARGIN_Z = 1
+/** Share of the canvas kept free around the framed scene (labels, toggle and title overlay). */
+const FRAME_MARGIN = { top: 0.12, bottom: 0.16, side: 0.08 }
+/** Height of the framed volume above the ground (station discs). */
+const FRAME_HEIGHT = 0.3
+/** Ground plane size, as a multiple of the padded span. */
+const GROUND_SCALE = 3
+/** Radii of the elliptical ground fade: share of the half span, plus a constant in world units. */
+const GROUND_FADE_SCALE = 1.35
+const GROUND_FADE_EXTRA = 1.5
 /** Halftone darkness (0..1) of the decor layers. */
-const TINT_DARKNESS = 0.12
+const TINT_DARKNESS = 0.1
 const EMBANKMENT_DARKNESS = 0.3
-const EMBANKMENT_WIDTH = 0.55
+const EMBANKMENT_WIDTH = 0.7
+/** Blueprint grid: line alpha and spacing (world units). */
+const GRID_MINOR = { step: 1, alpha: 0.18 }
+const GRID_MAJOR = { step: 4, alpha: 0.4 }
+/** Rails and sleepers. */
+const RAIL_GAUGE = 0.16
+const RAIL_WIDTH = 0.035
+const RAIL_HEIGHT = 0.05
+/** Mini locomotive drawn at each station (sizes in its own units, then scaled). */
+const TRAIN = { length: 0.66, wheelRadius: 0.045, scale: 1.3 }
+const SLEEPER_SPACING = 0.22
+const SLEEPER_LENGTH = 0.3
+const SLEEPER_WIDTH = 0.06
+const SLEEPER_COLOR = 0x5a6fae
+/** Track stub and buffer stop beyond the first and last main-line stations. */
+const STUB_LENGTH = 0.9
+const BUFFER_SIZE = { across: 0.28, height: 0.08, along: 0.07 }
 const STATION_HALO_DARKNESS = 0.35
 const STATION_HALO_RADIUS = 0.6
 const DIM_DARKNESS = 0.45
@@ -131,7 +159,13 @@ export function createLinePlan(
   options: LinePlanOptions,
 ): LinePlanController {
   const { layout, reducedMotion, onPick } = options
-  const bounds = layout.bounds
+  const mainStations = layout.stations.filter((s) => s.onMain).sort((a, b) => a.x - b.x)
+  const firstMain = mainStations[0]
+  const lastMain = mainStations[mainStations.length - 1]
+  // Buffer-stop stubs extend the line past the outer main stations.
+  const bounds = { ...layout.bounds }
+  if (firstMain) bounds.minX = Math.min(bounds.minX, firstMain.x - STUB_LENGTH - BUFFER_SIZE.along)
+  if (lastMain) bounds.maxX = Math.max(bounds.maxX, lastMain.x + STUB_LENGTH + BUFFER_SIZE.along)
   const center = { x: (bounds.minX + bounds.maxX) / 2, z: (bounds.minZ + bounds.maxZ) / 2 }
   const spanX = Math.max(bounds.maxX - bounds.minX + PAD_X, MIN_SPAN_X)
   const spanZ = Math.max(bounds.maxZ - bounds.minZ + PAD_Z, MIN_SPAN_Z)
@@ -170,58 +204,163 @@ export function createLinePlan(
     return mesh
   }
 
-  // Ground tint: faint screen fading out toward the edges, like a printed map.
+  // Ground: elliptical fade centred on the scene, shared by the halftone tint and the grid.
+  const fadeRadii = new Vector2(
+    (spanX / 2) * GROUND_FADE_SCALE + GROUND_FADE_EXTRA,
+    (spanZ / 2) * GROUND_FADE_SCALE + GROUND_FADE_EXTRA,
+  )
+  const fadeUniforms = () => ({
+    uCenter: { value: new Vector2(center.x, center.z) },
+    uRadii: { value: fadeRadii },
+  })
+  const groundVertex = `varying vec2 vWorld;void main(){
+    vec4 w=modelMatrix*vec4(position,1.0);vWorld=w.xz;
+    gl_Position=projectionMatrix*viewMatrix*w;}`
+  const groundFade = `uniform vec2 uCenter;uniform vec2 uRadii;varying vec2 vWorld;
+    float groundFade(){return 1.0-smoothstep(0.25,1.0,length((vWorld-uCenter)/uRadii));}`
+  const groundGeometry = geo(new PlaneGeometry(spanX * GROUND_SCALE, spanZ * GROUND_SCALE))
+
   const tintMaterial = new ShaderMaterial({
-    vertexShader:
-      'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
-    fragmentShader: `varying vec2 vUv;void main(){
-      vec2 e=min(vUv,1.0-vUv);
-      float f=smoothstep(0.0,0.35,min(e.x,e.y));
-      gl_FragColor=vec4(vec3(1.0-${TINT_DARKNESS.toFixed(3)}*f),1.0);}`,
+    uniforms: fadeUniforms(),
+    vertexShader: groundVertex,
+    fragmentShader: `${groundFade}void main(){
+      gl_FragColor=vec4(vec3(1.0-${TINT_DARKNESS.toFixed(3)}*groundFade()),1.0);}`,
   })
   materials.push(tintMaterial)
-  const tint = decor(
-    new Mesh(geo(new PlaneGeometry(spanX + TINT_MARGIN_X, spanZ + TINT_MARGIN_Z)), tintMaterial),
-  )
+  const tint = decor(new Mesh(groundGeometry, tintMaterial))
   tint.rotation.x = -Math.PI / 2
   tint.position.set(center.x, -0.02, center.z)
 
+  // Blueprint grid on the sharp layer: ~1px lines, minor every unit, major every 4, origin on z=0.
+  const gridMaterial = new ShaderMaterial({
+    uniforms: { ...fadeUniforms(), uColor: { value: new Color(BLUE) } },
+    vertexShader: groundVertex,
+    fragmentShader: `uniform vec3 uColor;${groundFade}
+      float gridLine(vec2 p,float step,out float spacingPx){
+        vec2 c=p/step;vec2 w=max(fwidth(c),vec2(1e-5));
+        spacingPx=1.0/max(w.x,w.y);
+        vec2 g=abs(fract(c-0.5)-0.5)/w;
+        return 1.0-min(min(g.x,g.y),1.0);}
+      void main(){
+        float sMinor;float sMajor;
+        float minor=gridLine(vWorld,${GRID_MINOR.step.toFixed(1)},sMinor)*smoothstep(3.0,8.0,sMinor);
+        float major=gridLine(vWorld,${GRID_MAJOR.step.toFixed(1)},sMajor);
+        float a=max(minor*${GRID_MINOR.alpha.toFixed(3)},major*${GRID_MAJOR.alpha.toFixed(3)})*groundFade();
+        gl_FragColor=vec4(uColor,a);
+        #include <colorspace_fragment>
+      }`,
+    transparent: true,
+    depthWrite: false,
+  })
+  materials.push(gridMaterial)
+  const grid = new Mesh(groundGeometry, gridMaterial)
+  grid.rotation.x = -Math.PI / 2
+  grid.position.set(center.x, 0.002, center.z)
+  grid.renderOrder = -1
+  scene.add(grid)
+
   const embankmentMaterial = tone(EMBANKMENT_DARKNESS)
+  const unitBox = geo(new BoxGeometry(1, 0.01, 1))
   const embankment = (a: Point2, b: Point2) => {
     const dx = b[0] - a[0]
     const dz = b[1] - a[1]
-    const mesh = decor(
-      new Mesh(
-        geo(new BoxGeometry(Math.hypot(dx, dz), 0.01, EMBANKMENT_WIDTH)),
-        embankmentMaterial,
-      ),
-    )
+    const mesh = decor(new Mesh(unitBox, embankmentMaterial))
+    mesh.scale.set(Math.hypot(dx, dz), 1, EMBANKMENT_WIDTH)
     mesh.position.set((a[0] + b[0]) / 2, -0.01, (a[1] + b[1]) / 2)
     mesh.rotation.y = -Math.atan2(dz, dx)
   }
   const haloGeometry = geo(new CylinderGeometry(STATION_HALO_RADIUS, STATION_HALO_RADIUS, 0.01, 48))
   const haloMaterial = tone(STATION_HALO_DARKNESS)
   const dimMaterial = tone(DIM_DARKNESS)
+  const blueMaterial = basic(BLUE)
+  const sleeperMaterial = basic(SLEEPER_COLOR)
 
-  const bar = (a: Point2, b: Point2, material: MeshBasicMaterial, width = 0.13) => {
-    const dx = b[0] - a[0]
-    const dz = b[1] - a[1]
-    const mesh = new Mesh(geo(new BoxGeometry(Math.hypot(dx, dz), 0.07, width)), material)
-    mesh.position.set((a[0] + b[0]) / 2, 0.035, (a[1] + b[1]) / 2)
-    mesh.rotation.y = -Math.atan2(dz, dx)
-    if (material === dimMaterial) decor(mesh)
+  // Rails and sleepers are batched in one InstancedMesh per material.
+  const instanced: InstancedMesh[] = []
+  const dummy = new Object3D()
+  const railMatrices = { blue: [] as Matrix4[], dim: [] as Matrix4[] }
+  const sleeperMatrices: Matrix4[] = []
+  const pushMatrix = (
+    list: Matrix4[],
+    x: number,
+    y: number,
+    z: number,
+    rotY: number,
+    scaleX = 1,
+  ) => {
+    dummy.position.set(x, y, z)
+    dummy.rotation.set(0, rotY, 0)
+    dummy.scale.set(scaleX, 1, 1)
+    dummy.updateMatrix()
+    list.push(dummy.matrix.clone())
+  }
+  const flushInstances = (
+    geometry: BufferGeometry,
+    material: Material,
+    matrices: Matrix4[],
+    onHalftone: boolean,
+  ) => {
+    if (matrices.length === 0) return
+    const mesh = new InstancedMesh(geometry, material, matrices.length)
+    matrices.forEach((m, i) => mesh.setMatrixAt(i, m))
+    mesh.instanceMatrix.needsUpdate = true
+    mesh.frustumCulled = false
+    instanced.push(mesh)
+    if (onHalftone) decor(mesh)
     else scene.add(mesh)
   }
-  const jointGeometry = geo(new CylinderGeometry(0.065, 0.065, 0.07, 24))
-  const blueMaterial = basic(BLUE)
+
+  const railGeometry = geo(new BoxGeometry(1, RAIL_HEIGHT, RAIL_WIDTH))
+  const sleeperGeometry = geo(new BoxGeometry(SLEEPER_WIDTH, 0.03, SLEEPER_LENGTH))
+  const railY = 0.02 + RAIL_HEIGHT / 2
+  const rails = (a: Point2, b: Point2, dim: boolean) => {
+    const dx = b[0] - a[0]
+    const dz = b[1] - a[1]
+    const len = Math.hypot(dx, dz)
+    if (len < 1e-6) return
+    const rot = -Math.atan2(dz, dx)
+    const nx = -dz / len
+    const nz = dx / len
+    const mx = (a[0] + b[0]) / 2
+    const mz = (a[1] + b[1]) / 2
+    for (const side of [-1, 1]) {
+      const o = (side * RAIL_GAUGE) / 2
+      pushMatrix(
+        dim ? railMatrices.dim : railMatrices.blue,
+        mx + nx * o,
+        railY,
+        mz + nz * o,
+        rot,
+        len,
+      )
+    }
+    if (dim) return
+    const count = Math.max(1, Math.floor(len / SLEEPER_SPACING))
+    for (let n = 0; n < count; n++) {
+      const t = (n + 0.5) / count
+      pushMatrix(sleeperMatrices, a[0] + dx * t, 0.015, a[1] + dz * t, rot)
+    }
+  }
+  const jointGeometry = geo(
+    new CylinderGeometry(RAIL_GAUGE / 2 + RAIL_WIDTH, RAIL_GAUGE / 2 + RAIL_WIDTH, 0.07, 24),
+  )
   const joint = (p: Point2, material: MeshBasicMaterial) => {
     const mesh = new Mesh(jointGeometry, material)
     mesh.position.set(p[0], 0.035, p[1])
     if (material === dimMaterial) decor(mesh)
     else scene.add(mesh)
   }
+  const bufferGeometry = geo(
+    new BoxGeometry(BUFFER_SIZE.along, BUFFER_SIZE.height, BUFFER_SIZE.across),
+  )
+  const bufferStop = (p: Point2, dim: boolean) => {
+    const mesh = new Mesh(bufferGeometry, dim ? dimMaterial : blueMaterial)
+    mesh.position.set(p[0], BUFFER_SIZE.height / 2, p[1])
+    if (dim) decor(mesh)
+    else scene.add(mesh)
+  }
 
-  // Tracks: blue, dimmed during an incident, red dashes (blinking) when broken.
+  // Tracks: rails and sleepers, dimmed during an incident, red dashes (blinking) when broken.
   const incidentMode = layout.tracks.some((t) => t.dim)
   const brokenMaterial = basic(RED, { transparent: true, opacity: 1 })
   for (const track of layout.tracks) {
@@ -231,7 +370,7 @@ export function createLinePlan(
       // Dimmed tracks get no embankment: their own faded dots must stand out from the tint.
       if (!track.dim) embankment(a, b)
       if (!track.broken) {
-        bar(a, b, track.dim ? dimMaterial : blueMaterial)
+        rails(a, b, track.dim)
         continue
       }
       const dx = b[0] - a[0]
@@ -254,27 +393,93 @@ export function createLinePlan(
     if (on.length > 0 && on.every((t) => t.broken)) continue
     joint(j, on.length > 0 && on.every((t) => t.dim) ? dimMaterial : blueMaterial)
   }
+  // Buffer stops: a short stub past the first and last main-line stations.
+  const stubs: [Point2, Point2][] = []
+  if (firstMain)
+    stubs.push([
+      [firstMain.x, firstMain.z],
+      [firstMain.x - STUB_LENGTH, firstMain.z],
+    ])
+  if (lastMain)
+    stubs.push([
+      [lastMain.x, lastMain.z],
+      [lastMain.x + STUB_LENGTH, lastMain.z],
+    ])
+  for (const [a, b] of stubs) {
+    if (!incidentMode) embankment(a, b)
+    rails(a, b, incidentMode)
+    bufferStop(b, incidentMode)
+  }
+  flushInstances(railGeometry, blueMaterial, railMatrices.blue, false)
+  flushInstances(railGeometry, dimMaterial, railMatrices.dim, true)
+  flushInstances(sleeperGeometry, sleeperMaterial, sleeperMatrices, false)
 
-  // Stations: two-tone status ring around a paper disc.
-  const outerGeometry = geo(new CylinderGeometry(0.3, 0.3, 0.18, 48))
-  const innerGeometry = geo(new CylinderGeometry(0.16, 0.16, 0.2, 48))
-  const innerMaterials = [basic(0xe2dccb), basic(PAPER), basic(PAPER)]
-  const pulseGeometry = geo(new RingGeometry(0.3, 0.34, 64))
+  // Stations: a mini steam locomotive standing on the rails, facing the flow (+x). Flat colours,
+  // two-tone faces (light top, dark sides) like the rest of the plan; the boiler carries the status.
+  const trainParts = {
+    wheel: geo(new CylinderGeometry(TRAIN.wheelRadius, TRAIN.wheelRadius, 0.03, 20)),
+    chassis: geo(new BoxGeometry(TRAIN.length, 0.04, 0.2)),
+    boiler: geo(new CylinderGeometry(0.085, 0.085, 0.36, 28)),
+    chimney: geo(new CylinderGeometry(0.032, 0.026, 0.09, 16)),
+    dome: geo(new CylinderGeometry(0.04, 0.045, 0.04, 16)),
+    cab: geo(new BoxGeometry(0.2, 0.2, 0.22)),
+    window: geo(new BoxGeometry(0.08, 0.07, 0.226)),
+    roof: geo(new BoxGeometry(0.25, 0.03, 0.26)),
+    beam: geo(new BoxGeometry(0.03, 0.05, 0.22)),
+  }
+  const inkMaterial = basic(INK)
+  const paperMaterial = basic(PAPER)
+  // BoxGeometry face order: +x, -x, +y, -y, +z, -z. CylinderGeometry groups: side, top, bottom.
+  const statusMaterials = new Map<CheckStatus, { box: Material[]; boiler: Material[] }>()
+  const materialsFor = (status: CheckStatus) => {
+    let m = statusMaterials.get(status)
+    if (!m) {
+      const [light, dark] = STATUS_COLORS[status]
+      const l = basic(light)
+      const d = basic(dark)
+      m = { box: [d, d, l, d, d, d], boiler: [l, d, d] }
+      statusMaterials.set(status, m)
+    }
+    return m
+  }
+  const pulseGeometry = geo(new RingGeometry(0.42, 0.46, 64))
   const pulses: Mesh<RingGeometry, MeshBasicMaterial>[] = []
   const pickable: Mesh[] = []
   const stationPos = new Map<string, Point2>()
   for (const s of layout.stations) {
-    const [light, dark] = STATUS_COLORS[s.status]
     stationPos.set(s.id, [s.x, s.z])
     decor(new Mesh(haloGeometry, haloMaterial)).position.set(s.x, -0.005, s.z)
-    const outer = new Mesh(outerGeometry, [basic(dark), basic(light), basic(dark)])
-    outer.position.set(s.x, 0.09, s.z)
-    outer.userData.stationId = s.id
-    scene.add(outer)
-    pickable.push(outer)
-    const inner = new Mesh(innerGeometry, innerMaterials)
-    inner.position.set(s.x, 0.1, s.z)
-    scene.add(inner)
+    const { box, boiler } = materialsFor(s.status)
+    const part = (
+      g: BufferGeometry,
+      material: Material | Material[],
+      x: number,
+      y: number,
+      z = 0,
+      rotate?: 'x' | 'z',
+    ) => {
+      const mesh = new Mesh(g, material)
+      mesh.position.set(s.x + x * TRAIN.scale, y * TRAIN.scale, s.z + z * TRAIN.scale)
+      mesh.scale.setScalar(TRAIN.scale)
+      if (rotate === 'x') mesh.rotation.x = Math.PI / 2
+      if (rotate === 'z') mesh.rotation.z = Math.PI / 2
+      mesh.userData.stationId = s.id
+      scene.add(mesh)
+      pickable.push(mesh)
+    }
+    const r = TRAIN.wheelRadius
+    for (const wx of [-0.2, -0.02, 0.16]) {
+      part(trainParts.wheel, inkMaterial, wx, r + 0.01, 0.105, 'x')
+      part(trainParts.wheel, inkMaterial, wx, r + 0.01, -0.105, 'x')
+    }
+    part(trainParts.chassis, inkMaterial, 0, 0.12)
+    part(trainParts.boiler, boiler, 0.1, 0.225, 0, 'z')
+    part(trainParts.chimney, inkMaterial, 0.22, 0.355)
+    part(trainParts.dome, box, 0.04, 0.325)
+    part(trainParts.cab, box, -0.2, 0.24)
+    part(trainParts.window, paperMaterial, -0.19, 0.27)
+    part(trainParts.roof, inkMaterial, -0.2, 0.355)
+    part(trainParts.beam, inkMaterial, TRAIN.length / 2, 0.12)
     if (s.status === 'error') {
       const pulse = new Mesh(
         pulseGeometry,
@@ -289,7 +494,7 @@ export function createLinePlan(
 
   // Selection ring on the ground, moved by setSelected.
   const selectedRing = new Mesh(
-    geo(new RingGeometry(0.42, 0.46, 64)),
+    geo(new RingGeometry(0.5, 0.54, 64)),
     basic(BLUE, { side: DoubleSide }),
   )
   selectedRing.rotation.x = -Math.PI / 2
@@ -329,12 +534,41 @@ export function createLinePlan(
   const view = { elev: start.elev, azim: start.azim, tElev: start.elev, tAzim: start.azim }
   let size = { w: canvas.clientWidth || FALLBACK_SIZE.w, h: canvas.clientHeight || FALLBACK_SIZE.h }
 
+  // Frame the projected bounds (ground rectangle plus station height) for the current pose.
+  const frameCorners: Vector3[] = []
+  for (const x of [center.x - spanX / 2, center.x + spanX / 2]) {
+    for (const z of [center.z - spanZ / 2, center.z + spanZ / 2]) {
+      for (const y of [0, FRAME_HEIGHT]) frameCorners.push(new Vector3(x, y, z))
+    }
+  }
+  const framed = new Vector3()
   function updateProjection() {
-    const scale = Math.min(size.w / spanX, size.h / spanZ)
-    camera.left = -size.w / 2 / scale
-    camera.right = size.w / 2 / scale
-    camera.top = size.h / 2 / scale
-    camera.bottom = -size.h / 2 / scale
+    let minX = Infinity
+    let maxX = -Infinity
+    let minY = Infinity
+    let maxY = -Infinity
+    for (const c of frameCorners) {
+      framed.copy(c).applyMatrix4(camera.matrixWorldInverse)
+      minX = Math.min(minX, framed.x)
+      maxX = Math.max(maxX, framed.x)
+      minY = Math.min(minY, framed.y)
+      maxY = Math.max(maxY, framed.y)
+    }
+    const usableW = 1 - 2 * FRAME_MARGIN.side
+    const usableH = 1 - FRAME_MARGIN.top - FRAME_MARGIN.bottom
+    // Pixels per world unit, so that the content fits the usable area.
+    const scale = Math.min(
+      (size.w * usableW) / Math.max(maxX - minX, 1e-6),
+      (size.h * usableH) / Math.max(maxY - minY, 1e-6),
+    )
+    const cx = (minX + maxX) / 2
+    const cy = (minY + maxY) / 2
+    // The content centre sits in the middle of the usable area.
+    const centreFromTop = FRAME_MARGIN.top + usableH / 2
+    camera.left = cx - size.w / 2 / scale
+    camera.right = cx + size.w / 2 / scale
+    camera.top = cy + (centreFromTop * size.h) / scale
+    camera.bottom = camera.top - size.h / scale
     camera.updateProjectionMatrix()
   }
   function updatePose() {
@@ -348,12 +582,12 @@ export function createLinePlan(
     )
     camera.lookAt(center.x, 0, center.z)
     camera.updateMatrixWorld()
+    updateProjection()
   }
   const bufferSize = new Vector2()
   renderer.setSize(size.w, size.h, false)
   renderer.getDrawingBufferSize(bufferSize)
   halftone.setSize(bufferSize.x, bufferSize.y)
-  updateProjection()
   updatePose()
 
   // Render loop: runs only while visible, and (reduced motion) only when something changed.
@@ -382,7 +616,7 @@ export function createLinePlan(
         // Reduced motion: packets stay where they were laid out.
         const d = reducedMotion ? item.offset % loop : (t * flow.speed + item.offset) % loop
         const p = pointAt(flow.path, Math.min(d, limit))
-        item.mesh.position.set(p.x, 0.08, p.z)
+        item.mesh.position.set(p.x, 0.09, p.z)
         item.mesh.rotation.y = p.angle
         if (flow.cut !== null && d > limit) {
           const q = (d - limit) / CUT_FADE
@@ -532,6 +766,7 @@ export function createLinePlan(
       canvas.removeEventListener('pointerup', onUp)
       canvas.removeEventListener('pointercancel', onUp)
       listeners.clear()
+      instanced.forEach((m) => m.dispose())
       geometries.forEach((g) => g.dispose())
       materials.forEach((m) => m.dispose())
       halftone.dispose()

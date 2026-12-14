@@ -54,6 +54,10 @@ export interface ApiCredentialField {
   secret: boolean
   optional: boolean
   pattern: string | null
+  /** Plain-text French explanation of where to find the value (never HTML). */
+  help?: string
+  /** https link to the provider page where the value is found. */
+  helpUrl?: string
 }
 
 export interface ApiIntegrationCheck {

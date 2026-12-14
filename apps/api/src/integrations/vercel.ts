@@ -288,12 +288,19 @@ export function createVercelIntegration({ now = () => Date.now() }: VercelIntegr
     name: 'Vercel',
     allowedHosts: ['api.vercel.com'],
     credentialsSchema: [
-      { key: 'token', label: 'Token d’accès Vercel', secret: true },
+      {
+        key: 'token',
+        label: 'Token d’accès Vercel',
+        secret: true,
+        help: "Vercel → avatar → Account Settings → Tokens → Create. Limite le scope à ton équipe et choisis une date d'expiration. Copie-le tout de suite : Vercel ne l'affiche qu'une fois.",
+        helpUrl: 'https://vercel.com/account/settings/tokens',
+      },
       {
         key: 'projectId',
         label: 'Projet (id ou nom)',
         secret: false,
         pattern: PROJECT_ID_PATTERN,
+        help: 'Vercel → ton projet → Settings → General → Project ID (commence par prj_).',
       },
       {
         key: 'teamId',
@@ -301,6 +308,7 @@ export function createVercelIntegration({ now = () => Date.now() }: VercelIntegr
         secret: false,
         optional: true,
         pattern: TEAM_ID_PATTERN,
+        help: 'Vercel → Team Settings → General → Team ID (commence par team_). Inutile si le token est déjà limité à cette équipe.',
       },
     ],
     checks: [createProductionDeploymentCheck(now), envPreviewOnlyCheck],

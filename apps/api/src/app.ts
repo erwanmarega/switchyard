@@ -165,6 +165,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         secret: f.secret,
         optional: f.optional ?? false,
         pattern: f.pattern ?? null,
+        ...(f.help !== undefined ? { help: f.help } : {}),
+        ...(f.helpUrl !== undefined ? { helpUrl: f.helpUrl } : {}),
       })),
     })),
   }))

@@ -48,6 +48,10 @@ export interface CredentialField {
    * Use it for every non-secret value that ends up in a URL (ids, slugs, names).
    */
   pattern?: string
+  /** Short plain-text help (never HTML) explaining where to find the value. Max 400 characters. */
+  help?: string
+  /** Optional https link to the provider page where the value can be found. Max 300 characters. */
+  helpUrl?: string
 }
 
 export type HttpMethod = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS'

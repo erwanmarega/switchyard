@@ -54,6 +54,42 @@ describe('defineIntegration', () => {
       expect(i.credentialsSchema[0]!.optional).toBe(true)
     })
 
+    it('accepts and keeps help and helpUrl', () => {
+      const i = defineIntegration(
+        field({ help: 'Où le trouver.', helpUrl: 'https://example.com/x' }),
+      )
+      expect(i.credentialsSchema[0]).toMatchObject({
+        help: 'Où le trouver.',
+        helpUrl: 'https://example.com/x',
+      })
+    })
+
+    it.each(['', '   ', 'a'.repeat(401), 'bad\nline', 'nul\u0000'])(
+      'rejects the invalid help %j',
+      (help) => {
+        expect(() => defineIntegration(field({ help }))).toThrow(/credential "id": invalid help/)
+      },
+    )
+
+    it('accepts a help of 400 characters', () => {
+      expect(() => defineIntegration(field({ help: 'a'.repeat(400) }))).not.toThrow()
+    })
+
+    it.each([
+      'not a url',
+      'http://example.com',
+      'javascript:alert(1)',
+      'ftp://example.com',
+      'https://user:pw@example.com',
+      'https://user@example.com',
+      'https://example.com/' + 'a'.repeat(300),
+      '',
+    ])('rejects the invalid helpUrl %s', (helpUrl) => {
+      expect(() => defineIntegration(field({ helpUrl }))).toThrow(
+        /credential "id": invalid helpUrl/,
+      )
+    })
+
     it('rejects an invalid pattern', () => {
       expect(() => defineIntegration(field({ pattern: '(' }))).toThrow(/invalid pattern/)
     })

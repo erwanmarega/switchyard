@@ -528,6 +528,20 @@ describe('GET /api/integrations', () => {
     ])
   })
 
+  it('exposes help and helpUrl only when defined', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/integrations', headers: a })
+    const list = res.json().integrations
+    const vercel = list.find((i: { id: string }) => i.id === 'vercel')
+    const [token, projectId] = vercel.credentialsSchema
+    expect(token.help).toEqual(expect.stringContaining('Account Settings'))
+    expect(token.helpUrl).toBe('https://vercel.com/account/settings/tokens')
+    expect(projectId.help).toEqual(expect.stringContaining('prj_'))
+    expect(projectId).not.toHaveProperty('helpUrl')
+    const fake = list.find((i: { id: string }) => i.id === 'fake')
+    expect(fake.credentialsSchema[0]).not.toHaveProperty('help')
+    expect(fake.credentialsSchema[0]).not.toHaveProperty('helpUrl')
+  })
+
   it('exposes optional and pattern', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/integrations', headers: a })
     const p = res.json().integrations.find((i: { id: string }) => i.id === 'pattern')

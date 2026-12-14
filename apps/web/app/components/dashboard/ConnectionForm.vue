@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, useId, watch } from 'vue'
+import FieldHelp from '~/components/dashboard/FieldHelp.vue'
 import type {
   ApiConnection,
   ApiCredentialField,
@@ -55,6 +56,13 @@ function resetValues() {
 resetValues()
 watch(integrationId, resetValues)
 
+const LABEL_HELP = "Un nom libre pour t'y retrouver, par exemple Portfolio prod."
+const openHelp = reactive<Record<string, boolean>>({})
+const helpId = (key: string) => `${fieldId(key)}-help`
+watch(integrationId, () => {
+  for (const key of Object.keys(openHelp)) delete openHelp[key]
+})
+
 const errorOf = (key: string) => localErrors[key] ?? props.errors?.[key]
 // A secret already stored may be left empty when replacing credentials: it is kept as is.
 const keepsStoredSecret = (f: ApiCredentialField) =>
@@ -62,6 +70,7 @@ const keepsStoredSecret = (f: ApiCredentialField) =>
 const describedBy = (f: ApiCredentialField | string) => {
   const key = typeof f === 'string' ? f : f.key
   const ids = [
+    openHelp[key] ? helpId(key) : '',
     typeof f !== 'string' && keepsStoredSecret(f) ? `${fieldId(key)}-hint` : '',
     errorOf(key) ? `${fieldId(key)}-error` : '',
   ].filter(Boolean)
@@ -137,7 +146,14 @@ const submitText = computed(() => {
     </div>
 
     <div v-if="showLabel" class="field">
-      <label :for="fieldId('label')">Nom de la connexion</label>
+      <FieldHelp
+        v-model:open="openHelp.label"
+        :panel-id="helpId('label')"
+        name="Nom de la connexion"
+        :text="LABEL_HELP"
+      >
+        <label :for="fieldId('label')">Nom de la connexion</label>
+      </FieldHelp>
       <input
         :id="fieldId('label')"
         v-model="label"
@@ -159,9 +175,17 @@ const submitText = computed(() => {
     </p>
 
     <div v-for="f in fields" :key="`${integrationId}-${f.key}`" class="field">
-      <label :for="fieldId(f.key)">
-        {{ f.label }}<span v-if="f.optional" class="optional"> (facultatif)</span>
-      </label>
+      <FieldHelp
+        v-model:open="openHelp[f.key]"
+        :panel-id="helpId(f.key)"
+        :name="f.label"
+        :text="f.help"
+        :url="f.helpUrl"
+      >
+        <label :for="fieldId(f.key)">
+          {{ f.label }}<span v-if="f.optional" class="optional"> (facultatif)</span>
+        </label>
+      </FieldHelp>
       <input
         :id="fieldId(f.key)"
         v-model="values[f.key]"

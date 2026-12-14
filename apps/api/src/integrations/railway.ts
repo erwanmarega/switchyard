@@ -349,7 +349,15 @@ export function createRailwayIntegration({
     allowedHosts: ['backboard.railway.com'],
     // POST is only used for read-only GraphQL queries.
     allowedMethods: ['POST'],
-    credentialsSchema: [{ key: 'token', label: 'Token de projet Railway', secret: true }],
+    credentialsSchema: [
+      {
+        key: 'token',
+        label: 'Token de projet Railway',
+        secret: true,
+        help: "Railway → ton projet → Settings → Tokens → choisis l'environnement à surveiller (souvent production) → Create. Il faut un token de projet, pas un token de compte. Copie-le tout de suite : il ne s'affiche qu'une fois.",
+        helpUrl: 'https://railway.com/dashboard',
+      },
+    ],
     checks: [createDeploymentsCheck(now), servicesInactiveCheck],
   })
 }

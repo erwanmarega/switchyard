@@ -11,7 +11,7 @@ const incidents = computed(() => (props.project.incident ? 1 : 0))
 
 <template>
   <aside class="panel" aria-label="Vue d'ensemble du projet">
-    <span class="label">VUE D'ENSEMBLE</span>
+    <p class="mono-label kicker">Vue d'ensemble</p>
     <div class="stats">
       <div class="cell">
         <div class="num">{{ path.nodes.length }}</div>
@@ -28,7 +28,7 @@ const incidents = computed(() => (props.project.incident ? 1 : 0))
     </div>
 
     <section v-if="project.deadlines.length" class="block" aria-labelledby="deadlines-title">
-      <h3 id="deadlines-title" class="label strong">PROCHAINES ÉCHÉANCES</h3>
+      <h3 id="deadlines-title" class="mono-label kicker">Prochaines échéances</h3>
       <ul class="deadlines">
         <li v-for="d in project.deadlines" :key="d.label">
           <span class="d-label">{{ d.label }}</span>
@@ -53,17 +53,9 @@ const incidents = computed(() => (props.project.incident ? 1 : 0))
   flex-direction: column;
   gap: 22px;
 }
-.label {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 400;
-  letter-spacing: 0.12em;
-  line-height: 1.4;
-  color: var(--dash-muted);
-}
-.label.strong {
-  font-weight: 600;
+.kicker {
   color: var(--prussian);
+  opacity: 0.8;
 }
 .stats {
   display: grid;
@@ -74,16 +66,17 @@ const incidents = computed(() => (props.project.incident ? 1 : 0))
 }
 .cell {
   background: var(--dash-panel);
-  padding: 14px 12px;
+  padding: 16px 12px;
 }
 .num {
   font-family: var(--font-pixel);
-  font-size: 32px;
+  font-size: 40px;
   line-height: 1;
   color: var(--prussian);
 }
 .unit {
-  margin-top: 6px;
+  margin-top: 8px;
+  font-family: var(--font-mono);
   font-size: 12px;
   color: var(--dash-muted);
 }
@@ -119,7 +112,9 @@ const incidents = computed(() => (props.project.incident ? 1 : 0))
   flex-direction: column;
   gap: 6px;
   padding: 16px;
-  border: 1px dashed var(--prussian);
+  border: 1px solid var(--dash-line);
+  border-left: 2px solid var(--prussian);
+  background: var(--paper);
 }
 .hint-title {
   font-family: var(--font-mono);

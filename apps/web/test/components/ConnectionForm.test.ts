@@ -171,7 +171,120 @@ describe('ConnectionForm', () => {
     expect(w.emitted('submit')).toBeUndefined()
 
     const w2 = mountForm({})
-    await w2.find('button[type="button"]').trigger('click')
+    await w2.find('button.outline').trigger('click')
     expect(w2.emitted('cancel')).toHaveLength(1)
+  })
+
+  describe('field help', () => {
+    const helpIntegrations = (help: Record<string, string | undefined>): ApiIntegration[] => [
+      {
+        id: 'vercel',
+        name: 'Vercel',
+        checks: [],
+        credentialsSchema: [
+          {
+            key: 'token',
+            label: 'Token',
+            secret: true,
+            optional: false,
+            pattern: null,
+            help: help.text,
+            helpUrl: help.url,
+          },
+          { key: 'teamId', label: 'Team', secret: false, optional: true, pattern: null },
+        ],
+      },
+      integrations[1]!,
+    ]
+    const mountHelp = (help: Record<string, string | undefined>) =>
+      mount(ConnectionForm, {
+        attachTo: document.body,
+        props: { integrations: helpIntegrations(help), mode: 'create' },
+      })
+    const toggle = (w: ReturnType<typeof mountHelp>, name: string) =>
+      w.find(`button[aria-label="Aide : ${name}"]`)
+
+    it('shows the toggle only for fields with help, plus the label field', () => {
+      const w = mountHelp({ text: 'Dans Settings.' })
+      expect(toggle(w, 'Token').exists()).toBe(true)
+      expect(toggle(w, 'Team').exists()).toBe(false)
+      expect(toggle(w, 'Nom de la connexion').exists()).toBe(true)
+      w.unmount()
+    })
+
+    it('toggles the panel and aria-expanded without submitting', async () => {
+      const w = mountHelp({ text: 'Dans Settings.' })
+      const btn = toggle(w, 'Token')
+      expect(btn.attributes('type')).toBe('button')
+      expect(btn.attributes('aria-expanded')).toBe('false')
+      await btn.trigger('click')
+      expect(btn.attributes('aria-expanded')).toBe('true')
+      const panel = w.find(`[id="${btn.attributes('aria-controls')}"]`)
+      expect(panel.text()).toContain('Dans Settings.')
+      expect(w.find('input[name="token"]').attributes('aria-describedby')).toContain(
+        panel.attributes('id')!,
+      )
+      expect(w.emitted('submit')).toBeUndefined()
+      await btn.trigger('click')
+      expect(btn.attributes('aria-expanded')).toBe('false')
+      expect(w.find(`[id="${btn.attributes('aria-controls')}"]`).exists()).toBe(false)
+      w.unmount()
+    })
+
+    it('shows the static help of the label field', async () => {
+      const w = mountHelp({ text: 'x' })
+      await toggle(w, 'Nom de la connexion').trigger('click')
+      expect(w.text()).toContain("Un nom libre pour t'y retrouver, par exemple Portfolio prod.")
+      w.unmount()
+    })
+
+    it('renders the link only for https urls', async () => {
+      const w = mountHelp({ text: 'x', url: 'https://vercel.com/account/tokens' })
+      await toggle(w, 'Token').trigger('click')
+      const a = w.find('a')
+      expect(a.text()).toBe('Ouvrir la page')
+      expect(a.attributes('href')).toBe('https://vercel.com/account/tokens')
+      expect(a.attributes('target')).toBe('_blank')
+      expect(a.attributes('rel')).toBe('noopener noreferrer')
+      w.unmount()
+
+      for (const url of ['javascript:alert(1)', 'http://vercel.com']) {
+        const w2 = mountHelp({ text: 'x', url })
+        await toggle(w2, 'Token').trigger('click')
+        expect(w2.find('a').exists()).toBe(false)
+        w2.unmount()
+      }
+    })
+
+    it('closes on Escape and focuses the button', async () => {
+      const w = mountHelp({ text: 'x' })
+      const btn = toggle(w, 'Token')
+      await btn.trigger('click')
+      await w
+        .find(`[id="${btn.attributes('aria-controls')}"]`)
+        .trigger('keydown', { key: 'Escape' })
+      expect(btn.attributes('aria-expanded')).toBe('false')
+      expect(document.activeElement).toBe(btn.element)
+      w.unmount()
+    })
+
+    it('keeps label/input association and renders help as text', async () => {
+      const w = mountHelp({ text: 'Voir <b>Settings</b>' })
+      const input = w.find('input[name="token"]')
+      expect(w.find(`label[for="${input.attributes('id')}"]`).exists()).toBe(true)
+      expect(toggle(w, 'Token').element.closest('label')).toBeNull()
+      await toggle(w, 'Token').trigger('click')
+      expect(w.find('.panel b').exists()).toBe(false)
+      expect(w.find('.panel').text()).toBe('Voir <b>Settings</b>')
+      w.unmount()
+    })
+
+    it('closes open panels when the integration changes', async () => {
+      const w = mountHelp({ text: 'x' })
+      await toggle(w, 'Token').trigger('click')
+      await w.find('select').setValue('stripe')
+      expect(w.find('.panel').exists()).toBe(false)
+      w.unmount()
+    })
   })
 })

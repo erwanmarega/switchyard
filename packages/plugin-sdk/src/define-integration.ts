@@ -7,6 +7,19 @@ const HOST_RE =
 const TLD_RE = /^[a-z]{2,}$/
 const METHODS: readonly HttpMethod[] = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
 
+// eslint-disable-next-line no-control-regex
+const CONTROL_RE = /[\u0000-\u001F\u007F]/
+
+function isValidHelpUrl(value: unknown): boolean {
+  if (typeof value !== 'string' || value.length > 300 || CONTROL_RE.test(value)) return false
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && !url.username && !url.password
+  } catch {
+    return false
+  }
+}
+
 /** Rejects single-label hosts, localhost, IPv4 literals (any numeric form) and non-alphabetic TLDs. */
 function isPublicHostname(host: string): boolean {
   const labels = host.split('.')
@@ -37,6 +50,25 @@ export function defineIntegration(def: Integration): Readonly<Integration> {
     keys.add(field.key)
     if (field.secret && field.optional)
       throw new Error(`${where}: a secret field cannot be optional`)
+    if (field.help !== undefined) {
+      if (
+        typeof field.help !== 'string' ||
+        !field.help.trim() ||
+        field.help.length > 400 ||
+        CONTROL_RE.test(field.help)
+      ) {
+        throw new Error(
+          `${where}: invalid help (non-empty plain text, at most 400 characters, no control characters)`,
+        )
+      }
+    }
+    if (field.helpUrl !== undefined) {
+      if (!isValidHelpUrl(field.helpUrl)) {
+        throw new Error(
+          `${where}: invalid helpUrl (https URL without credentials, at most 300 characters)`,
+        )
+      }
+    }
     if (field.pattern !== undefined) {
       if (field.secret) throw new Error(`${where}: a secret field cannot have a pattern`)
       try {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import ConnectionForm from '~/components/dashboard/ConnectionForm.vue'
+import SectionHead from '~/components/dashboard/SectionHead.vue'
 import { ApiError, issuesByField, useApi } from '~/composables/useApi'
 import type {
   ApiCheckResult,
@@ -132,21 +133,24 @@ async function onDelete(connection: ApiConnection) {
 
 <template>
   <section class="panel" aria-labelledby="connections-title">
-    <header class="head">
-      <div>
-        <p class="mono-label">Connexions</p>
-        <h2 id="connections-title">Tes outils connectés</h2>
-      </div>
-      <button
-        type="button"
-        class="btn signal"
-        data-test="add"
-        :disabled="pending || integrations.length === 0 || editing?.kind === 'create'"
-        @click="startEdit({ kind: 'create' })"
-      >
-        <PixelIcon name="plus" />Ajouter une connexion
-      </button>
-    </header>
+    <SectionHead
+      title-id="connections-title"
+      index="02"
+      label="Connexions"
+      title="Tes outils connectés"
+    >
+      <template #actions>
+        <button
+          type="button"
+          class="btn signal"
+          data-test="add"
+          :disabled="pending || integrations.length === 0 || editing?.kind === 'create'"
+          @click="startEdit({ kind: 'create' })"
+        >
+          <PixelIcon name="plus" />Ajouter une connexion
+        </button>
+      </template>
+    </SectionHead>
     <p v-if="integrations.length === 0" class="hint" data-test="no-integrations">
       Aucune intégration disponible pour le moment.
     </p>
@@ -173,7 +177,7 @@ async function onDelete(connection: ApiConnection) {
         <div class="row">
           <div class="id">
             <h3>{{ c.label }}</h3>
-            <p class="mono-label">{{ integrationName(c.integrationId) }}</p>
+            <p class="integration mono-label">{{ integrationName(c.integrationId) }}</p>
           </div>
           <span
             class="pill"
@@ -278,35 +282,23 @@ async function onDelete(connection: ApiConnection) {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding: 24px;
-  border: 1px solid var(--dash-line);
-  background: var(--paper);
   color: var(--dash-ink);
 }
-.head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-}
-h2 {
-  font-size: 28px;
+.panel > :deep(.section-head) {
+  margin-bottom: 8px;
 }
 h3 {
-  font-size: 20px;
-}
-.mono-label {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  color: var(--dash-muted);
+  font-size: 22px;
+  color: var(--prussian);
+  overflow-wrap: anywhere;
 }
 .hint {
   font-size: 13px;
   color: var(--dash-muted);
 }
 .error {
+  padding: 12px 16px;
+  border-left: 2px solid var(--status-bad);
   font-size: 14px;
   font-weight: 500;
   color: var(--status-bad-text);
@@ -322,10 +314,10 @@ h3 {
 .item {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px;
+  gap: 14px;
+  padding: 20px;
   border: 1px solid var(--dash-line);
-  background: #fff;
+  background: var(--paper);
 }
 .row {
   display: flex;
@@ -333,13 +325,27 @@ h3 {
   justify-content: space-between;
   gap: 12px;
 }
+.id {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.integration {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--dash-muted);
+}
 .pill {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 8px;
   font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
 .dot {
   width: 8px;
@@ -379,23 +385,22 @@ h3 {
     opacity: 1;
   }
 }
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}
 .values {
   display: grid;
   grid-template-columns: max-content 1fr;
-  gap: 4px 16px;
+  gap: 0;
   margin: 0;
+  border-top: 1px solid var(--dash-line);
   font-family: var(--font-mono);
   font-size: 12px;
 }
+.values dt,
+.values dd {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--dash-line);
+}
 .values dt {
+  padding-right: 24px;
   color: var(--dash-muted);
 }
 .values dd {
@@ -418,7 +423,13 @@ h3 {
   background: transparent;
   color: var(--prussian);
 }
+.actions .btn,
+.confirm .btn {
+  padding: 9px 12px;
+  font-size: 12px;
+}
 .btn.signal {
+  min-height: 44px;
   border-color: var(--signal);
   background: var(--signal);
   color: #fff;
@@ -434,5 +445,10 @@ h3 {
 }
 .btn:focus-visible {
   outline-color: var(--signal);
+}
+@media (max-width: 600px) {
+  .row {
+    flex-direction: column;
+  }
 }
 </style>

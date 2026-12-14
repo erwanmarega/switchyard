@@ -104,15 +104,17 @@ onBeforeUnmount(() => {
   <div class="page">
     <DashboardBar :project="project.data.value?.name" />
     <main>
-      <div v-if="notFound" class="notice" role="alert">
+      <div v-if="notFound" class="notice error" role="alert">
         <p>Projet introuvable.</p>
-        <NuxtLink to="/dashboard">Retour à mes projets</NuxtLink>
+        <NuxtLink to="/dashboard" class="ghost">Retour à mes projets</NuxtLink>
       </div>
       <div v-else-if="loadError" class="notice error" role="alert">
         <p>{{ loadError.message || 'Impossible de charger ce projet.' }}</p>
-        <button type="button" @click="retry">Réessayer</button>
+        <button type="button" class="ghost" @click="retry">Réessayer</button>
       </div>
-      <p v-else-if="!ready" class="notice" role="status">Chargement…</p>
+      <p v-else-if="!ready" class="notice loading mono-label" role="status">
+        <span class="lamp" aria-hidden="true"></span>Chargement…
+      </p>
       <template v-else-if="overview">
         <DashboardProjectHead
           :project="overview"
@@ -123,10 +125,6 @@ onBeforeUnmount(() => {
         <p v-if="checks.error.value" class="stale" role="status">
           Les résultats n'ont pas pu être actualisés. Dernières données affichées.
         </p>
-
-        <div v-if="!editing" class="toolbar">
-          <button type="button" @click="editing = true">Modifier le chemin</button>
-        </div>
 
         <DashboardPathEditor
           v-if="editing"
@@ -160,7 +158,13 @@ onBeforeUnmount(() => {
               :incident="null"
               :selected-id="selectedId"
               @select="selectedId = $event"
-            />
+            >
+              <template v-if="!editing" #actions>
+                <button type="button" class="ghost" @click="editing = true">
+                  Modifier le chemin
+                </button>
+              </template>
+            </DashboardPathGraph>
           </div>
           <div class="side">
             <DashboardStationPanel
@@ -213,13 +217,32 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 .notice.error {
-  padding: 16px;
-  border: 1px solid var(--status-bad);
+  padding: 16px 20px;
+  border-left: 2px solid var(--status-bad);
+  background: var(--paper);
   color: var(--status-bad-text);
 }
-.notice a,
-.notice button {
+.notice.loading {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
   color: var(--prussian);
+}
+.lamp {
+  width: 8px;
+  height: 8px;
+  background: var(--signal);
+  animation: lamp-blink 1s steps(2) infinite;
+}
+@keyframes lamp-blink {
+  50% {
+    opacity: 0.2;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lamp {
+    animation: none;
+  }
 }
 .stale {
   margin: 0;
@@ -227,13 +250,7 @@ onBeforeUnmount(() => {
   font-size: 13px;
   color: var(--status-warn-text);
 }
-.toolbar {
-  display: flex;
-  justify-content: flex-end;
-  padding: 12px 32px;
-  border-top: 1px solid var(--dash-line);
-}
-.toolbar button,
+.ghost,
 .btn {
   display: inline-flex;
   align-items: center;
@@ -244,10 +261,13 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--prussian);
   font-family: var(--font-mono);
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
   text-decoration: none;
   cursor: pointer;
+}
+.ghost:hover {
+  background: rgba(27, 58, 140, 0.08);
 }
 .btn.signal {
   border-color: var(--signal);
@@ -269,19 +289,28 @@ onBeforeUnmount(() => {
 .side {
   flex: 1 1 360px;
   max-width: 100%;
-  padding: 24px;
+  padding: 24px 32px;
   background: var(--dash-panel);
   border-left: 1px solid var(--dash-line);
 }
 .section {
+  padding: 48px 32px;
   border-top: 1px solid var(--dash-line);
   background: var(--paper);
 }
 @media (max-width: 820px) {
-  .main {
-    padding: 20px;
+  .notice {
+    margin: 20px;
   }
-  .toolbar,
+  .main {
+    padding: 24px 20px;
+  }
+  .section {
+    padding: 40px 20px;
+  }
+  .side {
+    padding: 24px 20px;
+  }
   .stale {
     padding-left: 20px;
     padding-right: 20px;

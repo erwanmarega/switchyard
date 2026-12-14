@@ -23,30 +23,35 @@ async function onLogout() {
     <div class="trail">
       <NuxtLink to="/" class="brand" aria-label="Switchyard, accueil">
         <svg
-          width="30"
+          width="28"
           height="16"
-          viewBox="0 0 30 16"
+          viewBox="0 0 28 16"
           aria-hidden="true"
           shape-rendering="crispEdges"
         >
-          <rect x="0" y="4" width="30" height="2" fill="currentColor" />
-          <rect x="0" y="10" width="30" height="2" fill="currentColor" />
-          <rect x="4" y="1" width="2" height="14" fill="currentColor" />
-          <rect x="12" y="1" width="2" height="14" fill="currentColor" />
-          <rect x="20" y="1" width="2" height="14" fill="currentColor" />
-          <rect x="25" y="5" width="5" height="6" fill="currentColor" />
+          <rect x="0" y="4" width="28" height="2" fill="currentColor" />
+          <rect x="0" y="10" width="28" height="2" fill="currentColor" />
+          <rect x="4" y="2" width="2" height="12" fill="currentColor" />
+          <rect x="12" y="2" width="2" height="12" fill="currentColor" />
+          <rect x="20" y="2" width="2" height="12" fill="currentColor" />
+          <rect x="22" y="5" width="6" height="6" fill="var(--signal)" />
         </svg>
         <span class="name">Switchyard</span>
       </NuxtLink>
+      <span class="sep" aria-hidden="true">/</span>
+      <NuxtLink to="/dashboard" class="crumb" :aria-current="project ? undefined : 'page'"
+        >Projets</NuxtLink
+      >
       <template v-if="project">
         <span class="sep" aria-hidden="true">/</span>
-        <NuxtLink to="/dashboard" class="project" aria-label="Retour à mes projets">{{
-          project
-        }}</NuxtLink>
+        <span class="crumb current" aria-current="page">{{ project }}</span>
       </template>
     </div>
     <div class="account">
-      <span v-if="user" class="email">{{ user.email }}</span>
+      <template v-if="user">
+        <span class="lamp" aria-hidden="true"></span>
+        <span class="email">{{ user.email }}</span>
+      </template>
       <button class="logout" type="button" :disabled="pending" @click="onLogout">
         <PixelIcon name="logout" />{{ pending ? 'Déconnexion…' : 'Se déconnecter' }}
       </button>
@@ -57,7 +62,6 @@ async function onLogout() {
 <style scoped>
 .bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -70,46 +74,67 @@ async function onLogout() {
 .trail {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
 }
 .brand {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   min-height: 44px;
   text-decoration: none;
   color: var(--prussian);
 }
 .name {
-  font-family: var(--font-mono);
-  font-size: 18px;
-  font-weight: 600;
-}
-.project:hover {
-  text-decoration: underline;
+  font-family: var(--font-pixel);
+  font-size: 22px;
+  line-height: 1;
+  color: var(--prussian);
 }
 .sep {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 13px;
   color: var(--dash-faint);
 }
-.project {
+.crumb {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   font-family: var(--font-mono);
-  font-size: 14px;
-  color: inherit;
+  font-size: 13px;
+  color: var(--dash-muted);
   text-decoration: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+a.crumb:hover {
+  color: var(--prussian);
+  text-decoration: underline;
+}
+.crumb[aria-current='page'] {
+  display: block;
+  line-height: 44px;
+  color: var(--prussian);
+}
 .account {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 10px;
   min-width: 0;
 }
+.lamp {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  background: var(--prussian);
+}
 .email {
+  margin-right: 6px;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 12px;
   color: var(--dash-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -117,10 +142,11 @@ async function onLogout() {
 }
 .logout {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 8px;
-  min-height: 44px;
-  padding: 0 16px;
+  min-height: 40px;
+  padding: 0 14px;
   border: 1px solid var(--prussian);
   border-radius: 0;
   background: transparent;
@@ -143,6 +169,13 @@ async function onLogout() {
 @media (max-width: 820px) {
   .bar {
     padding: 8px 20px;
+  }
+  .email,
+  .lamp {
+    display: none;
+  }
+  .name {
+    font-size: 20px;
   }
 }
 </style>

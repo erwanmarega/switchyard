@@ -143,7 +143,7 @@ describe('railway: request shape', () => {
     expect(railwayIntegration.allowedHosts).toEqual(['backboard.railway.com'])
     expect(railwayIntegration.allowedMethods).toEqual(['POST'])
     expect(railwayIntegration.credentialsSchema).toEqual([
-      { key: 'token', label: 'Token de projet Railway', secret: true },
+      expect.objectContaining({ key: 'token', label: 'Token de projet Railway', secret: true }),
     ])
     expect(railwayIntegration.checks.map((c) => c.id)).toEqual(['deployments', 'services-inactive'])
   })

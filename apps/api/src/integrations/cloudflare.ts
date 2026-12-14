@@ -406,14 +406,27 @@ export function createCloudflareIntegration({
     name: 'Cloudflare',
     allowedHosts: ['api.cloudflare.com'],
     credentialsSchema: [
-      { key: 'token', label: 'Token API Cloudflare', secret: true },
-      { key: 'zoneId', label: 'Zone (id)', secret: false, pattern: ZONE_ID_PATTERN },
+      {
+        key: 'token',
+        label: 'Token API Cloudflare',
+        secret: true,
+        help: "Cloudflare → My Profile → API Tokens → Create Token → Start from scratch → Start with a Zone policy. Choisis ta zone et ajoute les permissions Zone Read, DNS Read et SSL and Certificates Read. Copie-le tout de suite : il ne s'affiche qu'une fois.",
+        helpUrl: 'https://dash.cloudflare.com/profile/api-tokens',
+      },
+      {
+        key: 'zoneId',
+        label: 'Zone (id)',
+        secret: false,
+        pattern: ZONE_ID_PATTERN,
+        help: "Cloudflare → ton domaine → Overview → colonne de droite, section API → Zone ID (32 caractères). Attention à ne pas prendre l'Account ID.",
+      },
       {
         key: 'hostname',
         label: 'Nom DNS à vérifier',
         secret: false,
         optional: true,
         pattern: HOSTNAME_PATTERN,
+        help: 'Le nom à surveiller, par exemple www.mondomaine.fr. Laisse vide pour vérifier le domaine de la zone.',
       },
       {
         key: 'expectedTarget',
@@ -421,6 +434,7 @@ export function createCloudflareIntegration({
         secret: false,
         optional: true,
         pattern: TARGET_PATTERN,
+        help: "Cloudflare → ton domaine → DNS → Records → colonne Content de l'enregistrement A, AAAA ou CNAME de ce nom. Laisse vide pour vérifier seulement que l'enregistrement existe.",
       },
     ],
     checks: [createZoneStatusCheck(), createSslCheck(now), createDnsCheck()],

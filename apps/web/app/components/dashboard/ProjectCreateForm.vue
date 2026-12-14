@@ -51,7 +51,7 @@ async function onSubmit() {
         :aria-describedby="error ? 'project-name-error' : undefined"
       />
       <button type="submit" :disabled="pending">
-        {{ pending ? 'Création…' : 'Créer le projet' }}
+        <PixelIcon name="plus" />{{ pending ? 'Création…' : 'Créer le projet' }}
       </button>
     </div>
     <p v-if="error" id="project-name-error" class="error" role="alert">{{ error }}</p>
@@ -81,18 +81,27 @@ label {
 }
 input {
   flex: 1 1 220px;
-  min-height: 48px;
+  min-height: 44px;
   padding: 0 14px;
-  border: 1px solid var(--prussian);
+  border: 1px solid rgba(27, 58, 140, 0.35);
   border-radius: 0;
-  background: var(--paper);
+  background: #fff;
   color: var(--dash-ink);
   font-family: var(--font-mono);
   font-size: 14px;
 }
+input:focus {
+  border-color: var(--prussian);
+}
+input[aria-invalid='true'] {
+  border-color: var(--status-bad-text);
+}
 button {
-  min-height: 48px;
-  padding: 0 22px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 20px;
   border: 1px solid var(--signal);
   border-radius: 0;
   background: var(--signal);

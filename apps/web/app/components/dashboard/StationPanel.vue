@@ -26,7 +26,7 @@ const action = computed(() => {
 <template>
   <aside class="panel" :aria-label="`Gare sélectionnée : ${node.label}`">
     <div class="top">
-      <span class="label">GARE SÉLECTIONNÉE</span>
+      <p class="mono-label kicker">Gare sélectionnée</p>
       <button type="button" class="close" aria-label="Fermer le panneau" @click="emit('close')">
         <PixelIcon name="close" />
       </button>
@@ -50,7 +50,7 @@ const action = computed(() => {
     <p v-if="!diagnostic" class="muted">Aucun diagnostic disponible.</p>
     <template v-else>
       <section class="block" aria-labelledby="checks-title">
-        <h3 id="checks-title" class="label strong">VÉRIFICATIONS</h3>
+        <h3 id="checks-title" class="mono-label kicker">Vérifications</h3>
         <ul class="checks">
           <li v-for="check in diagnostic.checks" :key="check.id">
             <span
@@ -88,7 +88,7 @@ const action = computed(() => {
         class="block"
         aria-labelledby="trace-title"
       >
-        <h3 id="trace-title" class="label strong">REMONTER VERS</h3>
+        <h3 id="trace-title" class="mono-label kicker">Remonter vers</h3>
         <ol v-if="diagnostic.trace?.length" class="trace">
           <li v-for="(step, i) in diagnostic.trace" :key="i">
             <span
@@ -129,17 +129,9 @@ const action = computed(() => {
   align-items: center;
   justify-content: space-between;
 }
-.label {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 400;
-  letter-spacing: 0.12em;
-  line-height: 1.4;
-  color: var(--dash-muted);
-}
-.label.strong {
-  font-weight: 600;
+.kicker {
   color: var(--prussian);
+  opacity: 0.8;
 }
 .close {
   display: inline-flex;
@@ -174,7 +166,6 @@ const action = computed(() => {
   width: 22px;
   height: 22px;
   border: 5px solid;
-  border-radius: 50%;
   background: var(--paper);
 }
 h2 {
@@ -204,7 +195,6 @@ h2 {
 .dot {
   width: 8px;
   height: 8px;
-  border-radius: 50%;
 }
 .block {
   display: flex;
@@ -228,7 +218,6 @@ h2 {
   width: 10px;
   height: 10px;
   margin-top: 5px;
-  border-radius: 50%;
 }
 .check-label {
   font-size: 14px;
@@ -290,7 +279,6 @@ h2 {
   width: 18px;
   height: 18px;
   border: 4px solid;
-  border-radius: 50%;
   background: var(--dash-panel);
 }
 .marker.cause {

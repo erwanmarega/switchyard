@@ -37,7 +37,7 @@ describe('PathGraph', () => {
   it('renders the header and the plan by default', async () => {
     const wrapper = mountGraph()
     await flushPromises()
-    expect(wrapper.text()).toContain('PLAN DE LIGNE')
+    expect(wrapper.text()).toContain('Plan de ligne')
     expect(wrapper.text()).toContain("Parcours d'une requête, de gauche à droite")
     expect(wrapper.find('[data-test="plan"]').exists()).toBe(true)
     expect(wrapper.find('ol').exists()).toBe(false)

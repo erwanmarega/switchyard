@@ -45,7 +45,10 @@ Checks run in-process inside the Switchyard API, with the connection's credentia
   (regex source, anchored as `^(?:pattern)$`). Patterns are not allowed on secret fields. Patterns
   must be linear and short: at most 200 characters, no backreferences and no nested quantifiers
   such as `(a+)+` (rejected by `defineIntegration`). Any credential value containing a control
-  character (`\u0000`-`\u001F`, `\u007F`) is rejected.
+  character (`\u0000`-`\u001F`, `\u007F`) is rejected. `help` (plain text, at most 400 characters,
+  no control characters) tells the user where to find the value; `helpUrl` (optional `https:` URL,
+  no credentials, at most 300 characters) links to the provider page. Both are shown in the
+  dashboard and validated by `defineIntegration`.
 - Never put request URLs, headers or raw error messages in a result: they can echo credentials or
   internal details. Report a short fixed message instead.
 - Checks run in-process: a CPU-bound loop blocks the whole API (the timeout cannot interrupt it).

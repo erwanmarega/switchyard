@@ -37,7 +37,7 @@ const relative = computed(() => {
 </script>
 
 <template>
-  <section class="head" aria-labelledby="project-title">
+  <section class="head m-intro" :style="{ '--d': 0 }" aria-labelledby="project-title">
     <img
       class="bg"
       src="/img/dash-band.webp"
@@ -48,19 +48,22 @@ const relative = computed(() => {
       decoding="async"
     />
     <div class="shade" aria-hidden="true"></div>
+    <div class="ht-screen" aria-hidden="true"></div>
     <div class="info">
-      <span class="label">PROJET</span>
+      <p class="mono-label kicker">Poste de contrôle · Projet</p>
       <h1 id="project-title">{{ project.name }}</h1>
-      <div class="meta">
-        <span v-if="isEmpty" class="pill empty">Aucun outil connecté</span>
-        <span v-else-if="project.incident" class="pill bad">
-          <span class="dot" aria-hidden="true"></span>{{ incidentLabel }}
+      <div class="board">
+        <span v-if="isEmpty" class="cell pill empty">
+          <span class="lamp unknown" aria-hidden="true"></span>Aucun outil connecté
         </span>
-        <span v-else class="pill ok">
-          <span class="dot" aria-hidden="true"></span>Tout circule · aucun incident
+        <span v-else-if="project.incident" class="cell pill bad">
+          <span class="lamp" aria-hidden="true"></span>{{ incidentLabel }}
         </span>
-        <span v-if="isEmpty" class="when">Projet créé aujourd'hui</span>
-        <span v-else-if="checkedAt" class="when">
+        <span v-else class="cell pill ok">
+          <span class="lamp" aria-hidden="true"></span>Tout circule · aucun incident
+        </span>
+        <span v-if="isEmpty" class="cell when">Projet créé aujourd'hui</span>
+        <span v-else-if="checkedAt" class="cell when">
           Dernière vérification à {{ formatClock(checkedAt)
           }}<template v-if="relative"> · {{ relative }}</template>
         </span>
@@ -90,8 +93,8 @@ const relative = computed(() => {
   flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 20px;
-  padding: 48px 32px 28px;
+  gap: 24px;
+  padding: 56px 32px 32px;
   overflow: hidden;
   background-color: var(--prussian);
   color: var(--paper);
@@ -107,12 +110,10 @@ const relative = computed(() => {
 .shade {
   position: absolute;
   inset: 0;
-  background: linear-gradient(
-    90deg,
-    rgba(27, 58, 140, 0.78) 0%,
-    rgba(27, 58, 140, 0.35) 45%,
-    rgba(27, 58, 140, 0) 70%
-  );
+  background: rgba(27, 58, 140, 0.3);
+}
+.ht-screen {
+  --ht-fade: 70%;
 }
 .info,
 .actions {
@@ -121,63 +122,52 @@ const relative = computed(() => {
 .info {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
+  min-width: 0;
 }
-.label {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  letter-spacing: 0.12em;
+.kicker {
   color: var(--paper);
   opacity: 0.8;
 }
 h1 {
-  font-size: 48px;
+  font-size: clamp(40px, 5vw, 64px);
   line-height: 1;
   color: var(--paper);
   overflow-wrap: anywhere;
 }
-.meta {
+.board {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 14px;
-  font-size: 14px;
+  align-self: flex-start;
+  margin-top: 6px;
+  border-top: 1px solid var(--line-light);
+  border-left: 1px solid var(--line-light);
 }
-.pill {
+.cell {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 10px;
-  background: var(--paper);
-  color: var(--navy-ink);
+  gap: 10px;
+  padding: 10px 14px;
+  border-right: 1px solid var(--line-light);
+  border-bottom: 1px solid var(--line-light);
+  background: rgba(11, 22, 64, 0.55);
+  color: var(--paper);
   font-family: var(--font-mono);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
-.dot {
+.lamp {
+  flex: none;
   width: 8px;
   height: 8px;
-  border-radius: 50%;
-  background: currentColor;
-}
-.pill.bad {
-  color: var(--status-bad-text);
-}
-.pill.bad .dot {
-  background: var(--status-bad);
-}
-.pill.ok {
-  color: var(--status-ok-text);
-}
-.pill.ok .dot {
   background: var(--status-ok);
 }
-.pill.empty {
-  color: var(--prussian);
+.pill.bad .lamp {
+  background: var(--status-bad);
 }
-.when {
-  color: var(--paper);
-  opacity: 0.8;
+.lamp.unknown {
+  background: var(--status-unknown);
 }
 .actions {
   display: flex;
@@ -191,9 +181,9 @@ h1 {
   gap: 8px;
   min-height: 44px;
   padding: 0 18px;
-  border: 1px solid var(--paper);
+  border: 1px solid var(--line-light);
   border-radius: 0;
-  background: transparent;
+  background: rgba(11, 22, 64, 0.55);
   color: var(--paper);
   font-family: var(--font-mono);
   font-size: 14px;
@@ -203,7 +193,6 @@ h1 {
 }
 .btn.outline:disabled {
   cursor: not-allowed;
-  opacity: 0.55;
 }
 .btn.signal {
   border-color: var(--signal);
@@ -220,13 +209,7 @@ h1 {
 }
 @media (max-width: 820px) {
   .head {
-    padding: 40px 20px 20px;
-  }
-  .shade {
-    background: linear-gradient(0deg, rgba(27, 58, 140, 0.85) 0%, rgba(27, 58, 140, 0.3) 70%);
-  }
-  h1 {
-    font-size: 36px;
+    padding: 40px 20px 24px;
   }
 }
 </style>

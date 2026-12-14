@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SectionHead from '~/components/dashboard/SectionHead.vue'
 import type { ApiIntegration } from '~/utils/api-types'
 
 /** @deprecated Use `ApiIntegration` from `~/utils/api-types`. */
@@ -12,11 +13,13 @@ defineProps<{
 </script>
 
 <template>
-  <section class="pad" aria-labelledby="integrations-title">
-    <header class="head">
-      <p class="mono-label">02 / Intégrations</p>
-      <h2 id="integrations-title">Intégrations disponibles</h2>
-    </header>
+  <section aria-labelledby="integrations-title">
+    <SectionHead
+      title-id="integrations-title"
+      index="03"
+      label="Intégrations"
+      title="Intégrations disponibles"
+    />
 
     <p v-if="loading" class="note mono-label">Chargement…</p>
     <p v-else-if="failed" class="error-box">
@@ -25,7 +28,7 @@ defineProps<{
     </p>
     <ul v-else-if="integrations?.length" class="grid">
       <li v-for="i in integrations" :key="i.id" class="cell">
-        <span class="mono-label">{{ i.id }}</span>
+        <span class="slug mono-label">{{ i.id }}</span>
         <h3>{{ i.name }}</h3>
         <p class="count">{{ i.checks.length }} vérification(s)</p>
         <ul v-if="i.checks.length" class="checks">
@@ -38,19 +41,6 @@ defineProps<{
 </template>
 
 <style scoped>
-.pad {
-  padding: 48px 40px;
-}
-.head {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  margin-bottom: 28px;
-  color: var(--prussian);
-}
-h2 {
-  font-size: clamp(28px, 3.6vw, 44px);
-}
 .note {
   color: var(--navy-ink);
 }
@@ -80,11 +70,19 @@ h2 {
   border-bottom: 1px solid var(--line);
 }
 .cell h3 {
-  font-size: 26px;
+  font-size: 24px;
+}
+.slug {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--dash-muted);
 }
 .count {
+  align-self: flex-start;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 11px;
   color: var(--navy-ink);
 }
 .checks {
@@ -106,11 +104,6 @@ h2 {
 @media (max-width: 900px) {
   .grid {
     grid-template-columns: repeat(2, 1fr);
-  }
-}
-@media (max-width: 820px) {
-  .pad {
-    padding: 32px 20px;
   }
 }
 @media (max-width: 600px) {

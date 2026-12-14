@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import type { CheckStatus, ProjectPath } from '@switchyard/plugin-sdk'
 import LinePlan from '~/components/dashboard/LinePlan.vue'
 import PathList from '~/components/dashboard/PathList.vue'
+import SectionHead from '~/components/dashboard/SectionHead.vue'
 import type { NodeDiagnostic, ProjectIncident } from '~/utils/diagnostics'
 
 defineProps<{
@@ -43,20 +44,20 @@ onMounted(() => {
 
 <template>
   <section class="graph" aria-labelledby="graph-title">
-    <header class="head">
-      <div class="titles">
-        <h2 id="graph-title">PLAN DE LIGNE</h2>
-        <span class="sub">Parcours d'une requête, de gauche à droite</span>
-      </div>
-      <span class="toggle" role="group" aria-label="Affichage du chemin">
-        <button type="button" :aria-pressed="view === 'graph'" @click="setView('graph')">
-          Graphe
-        </button>
-        <button type="button" :aria-pressed="view === 'list'" @click="setView('list')">
-          Liste
-        </button>
-      </span>
-    </header>
+    <SectionHead title-id="graph-title" index="01" label="Plan de ligne" title="Chemin du projet">
+      Parcours d'une requête, de gauche à droite.
+      <template #actions>
+        <span class="toggle" role="group" aria-label="Affichage du chemin">
+          <button type="button" :aria-pressed="view === 'graph'" @click="setView('graph')">
+            Graphe
+          </button>
+          <button type="button" :aria-pressed="view === 'list'" @click="setView('list')">
+            Liste
+          </button>
+        </span>
+        <slot name="actions" />
+      </template>
+    </SectionHead>
 
     <p v-if="errors.length" class="error-box">Chemin invalide : {{ errors.join(' ; ') }}</p>
     <template v-else>
@@ -98,31 +99,6 @@ onMounted(() => {
   flex-direction: column;
   gap: 16px;
 }
-.head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 14px;
-}
-.titles {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 14px;
-}
-h2 {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  line-height: 1.4;
-  color: var(--prussian);
-}
-.sub {
-  font-size: 13px;
-  color: var(--dash-muted);
-}
 .toggle {
   display: inline-flex;
   border: 1px solid var(--prussian);
@@ -142,8 +118,8 @@ h2 {
   border-left: 1px solid var(--prussian);
 }
 .toggle button[aria-pressed='true'] {
-  background: var(--prussian);
-  color: #fff;
+  background: var(--navy-ink);
+  color: var(--paper);
 }
 .toggle button:focus-visible {
   outline: 2px solid var(--prussian);
@@ -157,6 +133,7 @@ h2 {
 }
 .box {
   border: 1px solid var(--dash-line);
+  background: var(--paper);
 }
 .legend {
   display: flex;
