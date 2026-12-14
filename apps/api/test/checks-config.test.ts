@@ -40,6 +40,58 @@ describe('check runner config', () => {
   )
 })
 
+describe('alerts config', () => {
+  it('disables email by default and sets the default sender', () => {
+    const c = loadConfig(TEST_ENV)
+    expect(c.SMTP_URL).toBeUndefined()
+    expect(c.PUBLIC_APP_URL).toBeUndefined()
+    expect(c.ALERTS_EMAIL_FROM).toBe('Switchyard <alertes@switchyard.local>')
+  })
+
+  it('accepts smtp URLs and treats an empty value as unset', () => {
+    expect(loadConfig({ ...TEST_ENV, SMTP_URL: 'smtps://u:p@mail.example.com:465' }).SMTP_URL).toBe(
+      'smtps://u:p@mail.example.com:465',
+    )
+    expect(loadConfig({ ...TEST_ENV, SMTP_URL: '' }).SMTP_URL).toBeUndefined()
+  })
+
+  it('rejects a bad SMTP_URL without echoing it', () => {
+    const run = () => loadConfig({ ...TEST_ENV, SMTP_URL: 'http://user:hunter2@host' })
+    expect(run).toThrow(/SMTP_URL/)
+    expect(run).not.toThrow(/hunter2/)
+  })
+
+  it('rejects CR/LF in the sender', () => {
+    expect(() => loadConfig({ ...TEST_ENV, ALERTS_EMAIL_FROM: 'a@b.c\r\nBcc: x@y.z' })).toThrow(
+      /ALERTS_EMAIL_FROM/,
+    )
+  })
+
+  it('strips the trailing slash of PUBLIC_APP_URL and validates it', () => {
+    expect(
+      loadConfig({ ...TEST_ENV, PUBLIC_APP_URL: 'http://localhost:3000/' }).PUBLIC_APP_URL,
+    ).toBe('http://localhost:3000')
+    expect(() => loadConfig({ ...TEST_ENV, PUBLIC_APP_URL: 'ftp://x.test' })).toThrow(
+      /PUBLIC_APP_URL/,
+    )
+  })
+
+  it('requires https for PUBLIC_APP_URL in production', () => {
+    const prod = {
+      ...TEST_ENV,
+      NODE_ENV: 'production',
+      SUPABASE_URL: 'https://abc.supabase.co',
+      DATABASE_SSL: 'require',
+    }
+    expect(() => loadConfig({ ...prod, PUBLIC_APP_URL: 'http://app.example.com' })).toThrow(
+      /PUBLIC_APP_URL/,
+    )
+    expect(loadConfig({ ...prod, PUBLIC_APP_URL: 'https://app.example.com/' }).PUBLIC_APP_URL).toBe(
+      'https://app.example.com',
+    )
+  })
+})
+
 describe('scheduler wiring', () => {
   afterEach(() => vi.restoreAllMocks())
 

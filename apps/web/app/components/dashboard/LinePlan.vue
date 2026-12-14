@@ -89,9 +89,12 @@ const ariaLabel = computed(() => {
     const labelOf = (id: string) => props.path.nodes.find((n) => n.id === id)?.label ?? id
     const broken = props.path.edges.filter((e) => incident.brokenEdgeIds.includes(e.id))
     for (const e of broken) parts.push(`Voie ${labelOf(e.from)} vers ${labelOf(e.to)} coupée.`)
-    parts.push(
-      `Cause probable : ${labelOf(incident.causeNodeId)}, ${incident.causeTag.toLowerCase()}.`,
-    )
+    // The cause may match no station (connection not placed on the path): nothing to name then.
+    if (props.path.nodes.some((n) => n.id === incident.causeNodeId)) {
+      parts.push(
+        `Cause probable : ${labelOf(incident.causeNodeId)}, ${incident.causeTag.toLowerCase()}.`,
+      )
+    }
   } else if (stations.every((s) => s.status === 'ok')) {
     parts.push('Toutes les gares sont opérationnelles.')
   }

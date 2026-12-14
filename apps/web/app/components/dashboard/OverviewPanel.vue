@@ -6,7 +6,7 @@ import type { ProjectOverviewData } from '~/utils/diagnostics'
 
 const props = defineProps<{ project: ProjectOverviewData; path: ProjectPath }>()
 
-const incidents = computed(() => (props.project.incident ? 1 : 0))
+const incidents = computed(() => props.project.openIncidents)
 </script>
 
 <template>

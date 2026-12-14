@@ -197,6 +197,7 @@ export const demoProject: ProjectOverviewData = {
     causeTag: 'DÉPLOIEMENT 14H02',
     action: { label: 'Voir le déploiement de 14h02', url: 'https://vercel.com/dashboard' },
   },
+  openIncidents: 1,
   deadlines: [
     { label: 'Certificat SSL · Cloudflare', value: 'dans 12 j' },
     { label: 'Nom de domaine', value: 'dans 210 j' },
@@ -206,4 +207,8 @@ export const demoProject: ProjectOverviewData = {
 }
 
 /** Same project with every node healthy and no incident. */
-export const demoHealthyProject: ProjectOverviewData = { ...demoProject, incident: null }
+export const demoHealthyProject: ProjectOverviewData = {
+  ...demoProject,
+  incident: null,
+  openIncidents: 0,
+}

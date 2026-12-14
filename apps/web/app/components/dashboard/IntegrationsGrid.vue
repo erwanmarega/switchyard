@@ -16,7 +16,7 @@ defineProps<{
   <section aria-labelledby="integrations-title">
     <SectionHead
       title-id="integrations-title"
-      index="03"
+      index="05"
       label="Intégrations"
       title="Intégrations disponibles"
     />

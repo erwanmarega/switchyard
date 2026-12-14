@@ -3,10 +3,18 @@ import {
   LIMITS,
   LimitError,
   ValidationError,
+  type AlertChannelKind,
+  type AlertChannelRecord,
   type CheckResultRecord,
   type CheckStatus,
+  HISTORY_MAX_SEGMENTS,
+  type HistorySeries,
   type ConnectionRecord,
+  type DeliverableAlertChannel,
   type DueConnection,
+  type IncidentRecord,
+  type IncidentSeverity,
+  type IncidentTransition,
   type NewCheckResult,
   type PathEdgeRecord,
   type PathNodeRecord,
@@ -71,6 +79,63 @@ const toCheckResult = (r: CheckResultRow): CheckResultRecord => ({
   checkedAt: r.checked_at.toISOString(),
 })
 
+interface AlertChannelRow {
+  id: string
+  project_id: string
+  kind: AlertChannelKind
+  label: string
+  config: Record<string, string>
+  has_secret: boolean
+  enabled: boolean
+  last_delivery_at: Date | null
+  last_delivery_ok: boolean | null
+  created_at: Date
+  updated_at: Date
+}
+
+const toAlertChannel = (r: AlertChannelRow): AlertChannelRecord => ({
+  id: r.id,
+  projectId: r.project_id,
+  kind: r.kind,
+  label: r.label,
+  config: r.config,
+  hasSecret: r.has_secret,
+  enabled: r.enabled,
+  lastDeliveryAt: r.last_delivery_at ? r.last_delivery_at.toISOString() : null,
+  lastDeliveryOk: r.last_delivery_ok,
+  createdAt: r.created_at.toISOString(),
+  updatedAt: r.updated_at.toISOString(),
+})
+
+interface IncidentRow {
+  id: string
+  project_id: string
+  connection_id: string
+  severity: IncidentSeverity
+  summary: string
+  opened_at: Date
+  resolved_at: Date | null
+}
+
+interface HistoryRow {
+  connection_id: string
+  check_id: string
+  status: CheckStatus
+  message: string
+  from_at: Date
+  to_at: Date
+}
+
+const toIncident = (r: IncidentRow): IncidentRecord => ({
+  id: r.id,
+  projectId: r.project_id,
+  connectionId: r.connection_id,
+  severity: r.severity,
+  summary: r.summary,
+  openedAt: r.opened_at.toISOString(),
+  resolvedAt: r.resolved_at ? r.resolved_at.toISOString() : null,
+})
+
 function assertIntInRange(name: string, value: number, min: number, max: number) {
   if (!Number.isInteger(value) || value < min || value > max) {
     throw new RangeError(`${name} must be an integer between ${min} and ${max}`)
@@ -111,6 +176,16 @@ export function createPostgresStore(sql: Sql): Store {
         (secrets is not null) as has_secrets, created_at, updated_at
       from switchyard.connections
       where id = ${id} and project_id = ${projectId} and user_id = ${userId}`
+
+  const selectAlertChannel = (tx: TransactionSql, userId: string, projectId: string, id: string) =>
+    tx<AlertChannelRow[]>`
+      select id, project_id, kind, label, config, (secret is not null) as has_secret, enabled,
+        last_delivery_at, last_delivery_ok, created_at, updated_at
+      from switchyard.alert_channels
+      where id = ${id} and project_id = ${projectId} and user_id = ${userId}`
+
+  const toDeliverable = (r: AlertChannelRow & { secret: string | null }) =>
+    ({ ...toAlertChannel(r), secret: r.secret }) satisfies DeliverableAlertChannel
 
   return {
     listProjects: (userId) =>
@@ -398,6 +473,246 @@ export function createPostgresStore(sql: Sql): Store {
           await tx`insert into switchyard.path_edges ${tx(rows)}`
         }
         return true
+      }),
+
+    listAlertChannels: (userId, projectId) =>
+      withUser(userId, async (tx) => {
+        if (!(await projectExists(tx, userId, projectId))) return null
+        const rows = await tx<AlertChannelRow[]>`
+          select id, project_id, kind, label, config, (secret is not null) as has_secret, enabled,
+            last_delivery_at, last_delivery_ok, created_at, updated_at
+          from switchyard.alert_channels
+          where project_id = ${projectId} and user_id = ${userId}
+          order by created_at, id`
+        return rows.map(toAlertChannel)
+      }),
+
+    getVerifiedAccountEmail: (userId) =>
+      withUser(userId, async (tx) => {
+        const [row] = await tx<{ email: string | null }[]>`
+          select switchyard.current_user_verified_email() as email`
+        return row?.email ?? null
+      }),
+
+    getAlertChannel: (userId, projectId, channelId) =>
+      withUser(userId, async (tx) => {
+        const rows = await selectAlertChannel(tx, userId, projectId, channelId)
+        return rows[0] ? toAlertChannel(rows[0]) : null
+      }),
+
+    createAlertChannel: (userId, projectId, input) =>
+      withUser(userId, async (tx) => {
+        if (!(await lockProject(tx, userId, projectId))) return null
+        const [count] = await tx<{ n: number }[]>`
+          select count(*)::int as n from switchyard.alert_channels
+          where project_id = ${projectId} and user_id = ${userId}`
+        if (count!.n >= LIMITS.alertChannelsPerProject) {
+          throw new LimitError(
+            `Limite de ${LIMITS.alertChannelsPerProject} canaux d'alerte atteinte.`,
+          )
+        }
+        const rows = await tx<AlertChannelRow[]>`
+          insert into switchyard.alert_channels
+            (id, user_id, project_id, kind, label, config, secret, enabled)
+          values (${input.id}, ${userId}, ${projectId}, ${input.kind}, ${input.label},
+            ${tx.json(input.config)}, ${input.secret}, ${input.enabled})
+          returning id, project_id, kind, label, config, (secret is not null) as has_secret,
+            enabled, last_delivery_at, last_delivery_ok, created_at, updated_at`
+        return toAlertChannel(rows[0]!)
+      }),
+
+    updateAlertChannel: (userId, projectId, channelId, patch) =>
+      withUser(userId, async (tx) => {
+        if ((await selectAlertChannel(tx, userId, projectId, channelId)).length === 0) return null
+        if (patch.label !== undefined) {
+          await tx`
+            update switchyard.alert_channels set label = ${patch.label}
+            where id = ${channelId} and project_id = ${projectId} and user_id = ${userId}`
+        }
+        if (patch.enabled !== undefined) {
+          await tx`
+            update switchyard.alert_channels set enabled = ${patch.enabled}
+            where id = ${channelId} and project_id = ${projectId} and user_id = ${userId}`
+        }
+        if (patch.secret !== undefined) {
+          await tx`
+            update switchyard.alert_channels set secret = ${patch.secret}
+            where id = ${channelId} and project_id = ${projectId} and user_id = ${userId}`
+        }
+        const rows = await selectAlertChannel(tx, userId, projectId, channelId)
+        return rows[0] ? toAlertChannel(rows[0]) : null
+      }),
+
+    deleteAlertChannel: (userId, projectId, channelId) =>
+      withUser(userId, async (tx) => {
+        const rows = await tx`
+          delete from switchyard.alert_channels
+          where id = ${channelId} and project_id = ${projectId} and user_id = ${userId}
+          returning id`
+        return rows.length > 0
+      }),
+
+    listDeliverableAlertChannels: (userId, projectId) =>
+      withUser(userId, async (tx) => {
+        const rows = await tx<(AlertChannelRow & { secret: string | null })[]>`
+          select id, project_id, kind, label, config, secret, (secret is not null) as has_secret,
+            enabled, last_delivery_at, last_delivery_ok, created_at, updated_at
+          from switchyard.alert_channels
+          where project_id = ${projectId} and user_id = ${userId} and enabled
+          order by created_at, id`
+        return rows.map(toDeliverable)
+      }),
+
+    getDeliverableAlertChannel: (userId, projectId, channelId) =>
+      withUser(userId, async (tx) => {
+        const rows = await tx<(AlertChannelRow & { secret: string | null })[]>`
+          select id, project_id, kind, label, config, secret, (secret is not null) as has_secret,
+            enabled, last_delivery_at, last_delivery_ok, created_at, updated_at
+          from switchyard.alert_channels
+          where id = ${channelId} and project_id = ${projectId} and user_id = ${userId}`
+        return rows[0] ? toDeliverable(rows[0]) : null
+      }),
+
+    recordAlertDelivery: (userId, projectId, channelId, ok, at) =>
+      withUser(userId, async (tx) => {
+        await tx`
+          update switchyard.alert_channels
+          set last_delivery_at = ${at}, last_delivery_ok = ${ok}
+          where id = ${channelId} and project_id = ${projectId} and user_id = ${userId}`
+      }),
+
+    applyConnectionStatus: async (userId, projectId, connectionId, status, at, summary) => {
+      try {
+        return await withUser(userId, async (tx): Promise<IncidentTransition | null> => {
+          // Locking the connection row serializes concurrent transitions for it (and, unlike
+          // `for update`, does not conflict with the FK checks of inserts referencing it).
+          const conn = await tx`
+            select 1 from switchyard.connections
+            where id = ${connectionId} and project_id = ${projectId} and user_id = ${userId}
+            for no key update`
+          if (conn.length === 0) return null
+
+          const [open] = await tx<IncidentRow[]>`
+            select id, project_id, connection_id, severity, summary, opened_at, resolved_at
+            from switchyard.incidents
+            where connection_id = ${connectionId} and project_id = ${projectId}
+              and user_id = ${userId} and resolved_at is null
+            for update`
+
+          if (status === 'ok') {
+            if (!open) return null
+            const [row] = await tx<IncidentRow[]>`
+              update switchyard.incidents set resolved_at = ${at}
+              where id = ${open.id} and user_id = ${userId}
+              returning id, project_id, connection_id, severity, summary, opened_at, resolved_at`
+            return { kind: 'resolved', incident: toIncident(row!) }
+          }
+
+          if (!open) {
+            const [row] = await tx<IncidentRow[]>`
+              insert into switchyard.incidents
+                (user_id, project_id, connection_id, severity, summary, opened_at)
+              values (${userId}, ${projectId}, ${connectionId}, ${status}, ${summary}, ${at})
+              returning id, project_id, connection_id, severity, summary, opened_at, resolved_at`
+            return { kind: 'opened', incident: toIncident(row!) }
+          }
+
+          const [row] = await tx<IncidentRow[]>`
+            update switchyard.incidents set severity = ${status}, summary = ${summary}
+            where id = ${open.id} and user_id = ${userId}
+            returning id, project_id, connection_id, severity, summary, opened_at, resolved_at`
+          const incident = toIncident(row!)
+          if (open.severity === status) return null
+          return open.severity === 'warning'
+            ? { kind: 'escalated', incident, previous: open.severity }
+            : { kind: 'downgraded', incident, previous: open.severity }
+        })
+      } catch (err) {
+        // Connection deleted concurrently between the lock and the insert.
+        if ((err as { code?: string }).code === '23503') return null
+        throw err
+      }
+    },
+
+    listOpenIncidents: (userId, projectId) =>
+      withUser(userId, async (tx) => {
+        if (!(await projectExists(tx, userId, projectId))) return null
+        const rows = await tx<IncidentRow[]>`
+          select id, project_id, connection_id, severity, summary, opened_at, resolved_at
+          from switchyard.incidents
+          where project_id = ${projectId} and user_id = ${userId} and resolved_at is null
+          order by opened_at desc, id`
+        return rows.map(toIncident)
+      }),
+
+    listIncidents: (userId, projectId, opts) =>
+      withUser(userId, async (tx) => {
+        if (!(await projectExists(tx, userId, projectId))) return null
+        assertIntInRange('limit', opts.limit, 1, 1000)
+        const openOnly = opts.state === 'open'
+        const before = opts.before ? new Date(opts.before.openedAt) : null
+        const beforeId = opts.before?.id ?? '00000000-0000-0000-0000-000000000000'
+        const rows = await tx<IncidentRow[]>`
+          select id, project_id, connection_id, severity, summary, opened_at, resolved_at
+          from switchyard.incidents
+          where project_id = ${projectId} and user_id = ${userId}
+            and (${!openOnly} or resolved_at is null)
+            and (${before === null} or (opened_at, id) < (${before ?? new Date(0)}, ${beforeId}::uuid))
+          order by opened_at desc, id desc
+          limit ${opts.limit}`
+        return rows.map(toIncident)
+      }),
+
+    checkHistory: (userId, projectId, fromIso) =>
+      withUser(userId, async (tx) => {
+        if (!(await projectExists(tx, userId, projectId))) return null
+        const rows = await tx<HistoryRow[]>`
+          with ordered as (
+            select cr.connection_id, cr.check_id, cr.status, cr.message, cr.checked_at, cr.id,
+              lag(cr.status) over w as prev_status
+            from switchyard.check_results cr
+            join switchyard.connections c
+              on c.id = cr.connection_id and c.project_id = cr.project_id
+            where cr.project_id = ${projectId} and cr.user_id = ${userId}
+              and cr.checked_at >= ${new Date(fromIso)}
+            window w as (partition by cr.connection_id, cr.check_id order by cr.checked_at, cr.id)
+          ), marked as (
+            select *,
+              sum(case when status = prev_status then 0 else 1 end)
+                over (partition by connection_id, check_id order by checked_at, id) as grp
+            from ordered
+          ), runs as (
+            select connection_id, check_id, grp, status,
+              min(checked_at) as from_at, max(checked_at) as last_at,
+              (array_agg(message order by checked_at desc, id desc))[1] as message
+            from marked
+            group by connection_id, check_id, grp, status
+          ), spans as (
+            select connection_id, check_id, status, message, from_at,
+              coalesce(lead(from_at) over s, last_at) as to_at,
+              row_number() over (partition by connection_id, check_id order by from_at desc) as rn
+            from runs
+            window s as (partition by connection_id, check_id order by from_at)
+          )
+          select connection_id, check_id, status, message, from_at, to_at
+          from spans
+          where rn <= ${HISTORY_MAX_SEGMENTS}
+          order by connection_id, check_id, from_at`
+        const series: HistorySeries[] = []
+        for (const r of rows) {
+          let cur = series[series.length - 1]
+          if (!cur || cur.connectionId !== r.connection_id || cur.checkId !== r.check_id) {
+            cur = { connectionId: r.connection_id, checkId: r.check_id, segments: [] }
+            series.push(cur)
+          }
+          cur.segments.push({
+            status: r.status,
+            from: r.from_at.toISOString(),
+            to: r.to_at.toISOString(),
+            message: r.message,
+          })
+        }
+        return series
       }),
   }
 }

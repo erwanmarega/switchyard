@@ -1,9 +1,14 @@
 import {
+  HISTORY_MAX_SEGMENTS,
   LIMITS,
   LimitError,
   ValidationError,
+  type AlertChannelRecord,
   type CheckResultRecord,
+  type CheckStatus,
   type ConnectionRecord,
+  type HistorySeries,
+  type IncidentRecord,
   type NewCheckResult,
   type PathRecord,
   type ProjectRecord,
@@ -16,11 +21,15 @@ export interface MemoryStore extends Store, SchedulerStore {
   rawSecrets(connectionId: string): string | null
   /** Test-only: every stored result of a connection, in insertion order. */
   rawResults(connectionId: string): CheckResultRecord[]
+  /** Test-only: sets the confirmed email of a user (null = unconfirmed). */
+  setVerifiedEmail(userId: string, email: string | null): void
 }
 
 export interface MemoryStoreOptions {
   /** Epoch milliseconds, used for the scheduling logic (nextCheckAt). Defaults to Date.now. */
   now?: () => number
+  /** Confirmed emails per user id (null = unconfirmed). Unlisted users get `<userId>@example.test`. */
+  verifiedEmails?: Record<string, string | null>
 }
 
 interface StoredResult extends CheckResultRecord {
@@ -33,6 +42,17 @@ interface StoredConnection extends ConnectionRecord {
   secrets: string | null
   seq: number
   nextCheckAt: number
+}
+
+interface StoredChannel extends AlertChannelRecord {
+  userId: string
+  secret: string | null
+  seq: number
+}
+
+interface StoredIncident extends IncidentRecord {
+  userId: string
+  seq: number
 }
 
 interface StoredProject extends ProjectRecord {
@@ -68,6 +88,14 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): MemoryStore
   const results: StoredResult[] = []
   const projects = new Map<string, StoredProject>()
   const connections = new Map<string, StoredConnection>()
+  const channels = new Map<string, StoredChannel>()
+  const incidents: StoredIncident[] = []
+  const verifiedEmails = new Map<string, string | null>(
+    Object.entries(options.verifiedEmails ?? {}),
+  )
+  const dropIncidents = (match: (i: StoredIncident) => boolean) => {
+    for (let i = incidents.length - 1; i >= 0; i--) if (match(incidents[i]!)) incidents.splice(i, 1)
+  }
   const dropResults = (match: (r: StoredResult) => boolean) => {
     for (let i = results.length - 1; i >= 0; i--) if (match(results[i]!)) results.splice(i, 1)
   }
@@ -99,6 +127,35 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): MemoryStore
     createdAt: c.createdAt,
     updatedAt: c.updatedAt,
   })
+
+  const channel = (userId: string, projectId: string, id: string) => {
+    const c = channels.get(id)
+    return c && c.userId === userId && c.projectId === projectId ? c : null
+  }
+  const publicChannel = (c: StoredChannel): AlertChannelRecord => ({
+    id: c.id,
+    projectId: c.projectId,
+    kind: c.kind,
+    label: c.label,
+    config: { ...c.config },
+    hasSecret: c.secret !== null,
+    enabled: c.enabled,
+    lastDeliveryAt: c.lastDeliveryAt,
+    lastDeliveryOk: c.lastDeliveryOk,
+    createdAt: c.createdAt,
+    updatedAt: c.updatedAt,
+  })
+  const publicIncident = (i: StoredIncident): IncidentRecord => ({
+    id: i.id,
+    projectId: i.projectId,
+    connectionId: i.connectionId,
+    severity: i.severity,
+    summary: i.summary,
+    openedAt: i.openedAt,
+    resolvedAt: i.resolvedAt,
+  })
+  const openIncident = (connectionId: string) =>
+    incidents.find((i) => i.connectionId === connectionId && i.resolvedAt === null)
 
   return {
     rawSecrets: (id) => connections.get(id)?.secrets ?? null,
@@ -144,6 +201,8 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): MemoryStore
       projects.delete(projectId)
       for (const [id, c] of connections) if (c.projectId === projectId) connections.delete(id)
       dropResults((r) => r.projectId === projectId)
+      for (const [id, c] of channels) if (c.projectId === projectId) channels.delete(id)
+      dropIncidents((i) => i.projectId === projectId)
       return true
     },
 
@@ -201,6 +260,7 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): MemoryStore
       if (!connection(userId, projectId, connectionId)) return false
       connections.delete(connectionId)
       dropResults((r) => r.connectionId === connectionId)
+      dropIncidents((i) => i.connectionId === connectionId)
       for (const node of projects.get(projectId)?.path.nodes ?? []) {
         if (node.connectionId === connectionId) node.connectionId = null
       }
@@ -318,6 +378,202 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): MemoryStore
         edges: path.edges.map((e) => ({ ...e })),
       }
       return true
+    },
+
+    async listAlertChannels(userId, projectId) {
+      if (!project(userId, projectId)) return null
+      return [...channels.values()]
+        .filter((c) => c.userId === userId && c.projectId === projectId)
+        .sort(byCreation)
+        .map(publicChannel)
+    },
+    async getAlertChannel(userId, projectId, channelId) {
+      const c = channel(userId, projectId, channelId)
+      return c ? publicChannel(c) : null
+    },
+    async createAlertChannel(userId, projectId, input) {
+      if (!project(userId, projectId)) return null
+      const count = [...channels.values()].filter(
+        (c) => c.userId === userId && c.projectId === projectId,
+      ).length
+      if (count >= LIMITS.alertChannelsPerProject) {
+        throw new LimitError(
+          `Limite de ${LIMITS.alertChannelsPerProject} canaux d'alerte atteinte.`,
+        )
+      }
+      const ts = now()
+      const c: StoredChannel = {
+        id: input.id,
+        userId,
+        projectId,
+        kind: input.kind,
+        label: input.label,
+        config: { ...input.config },
+        secret: input.secret,
+        hasSecret: input.secret !== null,
+        enabled: input.enabled,
+        lastDeliveryAt: null,
+        lastDeliveryOk: null,
+        createdAt: ts,
+        updatedAt: ts,
+        seq: seq++,
+      }
+      channels.set(c.id, c)
+      return publicChannel(c)
+    },
+    async updateAlertChannel(userId, projectId, channelId, patch) {
+      const c = channel(userId, projectId, channelId)
+      if (!c) return null
+      if (patch.label !== undefined) c.label = patch.label
+      if (patch.enabled !== undefined) c.enabled = patch.enabled
+      if (patch.secret !== undefined) c.secret = patch.secret
+      c.updatedAt = now()
+      return publicChannel(c)
+    },
+    async deleteAlertChannel(userId, projectId, channelId) {
+      if (!channel(userId, projectId, channelId)) return false
+      channels.delete(channelId)
+      return true
+    },
+    async listDeliverableAlertChannels(userId, projectId) {
+      return [...channels.values()]
+        .filter((c) => c.userId === userId && c.projectId === projectId && c.enabled)
+        .sort(byCreation)
+        .map((c) => ({ ...publicChannel(c), secret: c.secret }))
+    },
+    async getDeliverableAlertChannel(userId, projectId, channelId) {
+      const c = channel(userId, projectId, channelId)
+      return c ? { ...publicChannel(c), secret: c.secret } : null
+    },
+    async recordAlertDelivery(userId, projectId, channelId, ok, at) {
+      const c = channel(userId, projectId, channelId)
+      if (!c) return
+      c.lastDeliveryAt = new Date(at).toISOString()
+      c.lastDeliveryOk = ok
+    },
+
+    async applyConnectionStatus(userId, projectId, connectionId, status, at, summary) {
+      if (!connection(userId, projectId, connectionId)) return null
+      const ts = new Date(at).toISOString()
+      const open = openIncident(connectionId)
+      if (status === 'ok') {
+        if (!open) return null
+        open.resolvedAt = ts
+        return { kind: 'resolved', incident: publicIncident(open) }
+      }
+      if (!open) {
+        const i: StoredIncident = {
+          id: crypto.randomUUID(),
+          userId,
+          projectId,
+          connectionId,
+          severity: status,
+          summary,
+          openedAt: ts,
+          resolvedAt: null,
+          seq: seq++,
+        }
+        incidents.push(i)
+        return { kind: 'opened', incident: publicIncident(i) }
+      }
+      const previous = open.severity
+      open.severity = status
+      open.summary = summary
+      if (previous === status) return null
+      return {
+        kind: previous === 'warning' ? 'escalated' : 'downgraded',
+        incident: publicIncident(open),
+        previous,
+      }
+    },
+    async getVerifiedAccountEmail(userId) {
+      return verifiedEmails.has(userId) ? verifiedEmails.get(userId)! : `${userId}@example.test`
+    },
+    setVerifiedEmail(userId, email) {
+      verifiedEmails.set(userId, email)
+    },
+    async listIncidents(userId, projectId, opts) {
+      if (!project(userId, projectId)) return null
+      const before = opts.before
+        ? { at: Date.parse(opts.before.openedAt), id: opts.before.id }
+        : null
+      return incidents
+        .filter(
+          (i) =>
+            i.userId === userId &&
+            i.projectId === projectId &&
+            (opts.state === 'all' || i.resolvedAt === null) &&
+            (!before ||
+              Date.parse(i.openedAt) < before.at ||
+              (Date.parse(i.openedAt) === before.at && i.id < before.id)),
+        )
+        .sort(
+          (a, b) =>
+            Date.parse(b.openedAt) - Date.parse(a.openedAt) ||
+            (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
+        )
+        .slice(0, opts.limit)
+        .map(publicIncident)
+    },
+    async checkHistory(userId, projectId, fromIso) {
+      if (!project(userId, projectId)) return null
+      const from = Date.parse(fromIso)
+      const groups = new Map<
+        string,
+        { connectionId: string; checkId: string; rows: StoredResult[] }
+      >()
+      results.forEach((r) => {
+        if (r.userId !== userId || r.projectId !== projectId) return
+        if (!connections.has(r.connectionId) || Date.parse(r.checkedAt) < from) return
+        const key = JSON.stringify([r.connectionId, r.checkId])
+        const g = groups.get(key) ?? { connectionId: r.connectionId, checkId: r.checkId, rows: [] }
+        g.rows.push(r)
+        groups.set(key, g)
+      })
+      const series: HistorySeries[] = []
+      for (const g of groups.values()) {
+        // Stable sort: insertion order breaks ties (mirrors `checked_at, id`).
+        const rows = g.rows.sort((a, b) => Date.parse(a.checkedAt) - Date.parse(b.checkedAt))
+        const runs: Array<{ status: CheckStatus; first: string; last: string; message: string }> =
+          []
+        for (const r of rows) {
+          const run = runs[runs.length - 1]
+          if (run && run.status === r.status) {
+            run.last = r.checkedAt
+            run.message = r.message
+          } else {
+            runs.push({
+              status: r.status,
+              first: r.checkedAt,
+              last: r.checkedAt,
+              message: r.message,
+            })
+          }
+        }
+        const segments = runs.map((run, i) => ({
+          status: run.status,
+          from: run.first,
+          to: runs[i + 1]?.first ?? run.last,
+          message: run.message,
+        }))
+        series.push({
+          connectionId: g.connectionId,
+          checkId: g.checkId,
+          segments: segments.slice(-HISTORY_MAX_SEGMENTS),
+        })
+      }
+      return series.sort(
+        (a, b) =>
+          (a.connectionId < b.connectionId ? -1 : a.connectionId > b.connectionId ? 1 : 0) ||
+          (a.checkId < b.checkId ? -1 : a.checkId > b.checkId ? 1 : 0),
+      )
+    },
+    async listOpenIncidents(userId, projectId) {
+      if (!project(userId, projectId)) return null
+      return incidents
+        .filter((i) => i.userId === userId && i.projectId === projectId && i.resolvedAt === null)
+        .sort((a, b) => Date.parse(b.openedAt) - Date.parse(a.openedAt) || a.seq - b.seq)
+        .map(publicIncident)
     },
   }
 }

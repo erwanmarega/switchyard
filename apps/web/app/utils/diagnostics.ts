@@ -59,6 +59,8 @@ export interface ProjectIncident {
 export interface ProjectOverviewData {
   name: string
   incident: ProjectIncident | null
+  /** Number of incidents currently open. */
+  openIncidents: number
   deadlines: { label: string; value: string }[]
   /** ISO date of the next scheduled check. */
   nextCheckAt: string

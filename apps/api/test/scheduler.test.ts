@@ -312,6 +312,69 @@ describe('check scheduler', () => {
     expect(s.calls.some((c) => c.message === 'pruning check results failed')).toBe(true)
   })
 
+  describe('alerts sink', () => {
+    const sink = () => ({ onResults: vi.fn(async () => undefined) })
+
+    it('is called with the stored results, after they are stored', async () => {
+      const integration = integrationOf('fake', [simpleCheck('a')])
+      const alerts = sink()
+      const s = setup([integration], { alerts })
+      const c = await s.addConnection(integration)
+      await s.scheduler.tick()
+      expect(alerts.onResults).toHaveBeenCalledOnce()
+      const [user, project, connection, results] = alerts.onResults.mock.calls[0] as unknown[]
+      expect([user, project, connection]).toEqual([c.user, c.projectId, c.id])
+      expect(results).toEqual(
+        s.store.rawResults(c.id).map((r) => ({ ...r, connectionId: undefined })),
+      )
+    })
+
+    it('is not called when the results are stale and dropped', async () => {
+      const integration = integrationOf('fake', [simpleCheck('a')])
+      const alerts = sink()
+      const s = setup([integration], { alerts })
+      const c = await s.addConnection(integration)
+      s.store.insertCheckResults = async () => false
+      await s.scheduler.tick()
+      expect(alerts.onResults).not.toHaveBeenCalled()
+      expect(s.store.rawResults(c.id)).toEqual([])
+    })
+
+    it('is not called when the scheduler is stopped mid-run', async () => {
+      let started!: () => void
+      const startedP = new Promise<void>((r) => (started = r))
+      const hang = simpleCheck('hang', () => {
+        started()
+        return new Promise<CheckResult>(() => {})
+      })
+      const integration = integrationOf('fake', [hang])
+      const alerts = sink()
+      const s = setup([integration], { alerts, checkTimeoutMs: 30_000 })
+      await s.addConnection(integration)
+      const tick = s.scheduler.tick()
+      await startedP
+      await s.scheduler.stop()
+      await tick
+      expect(alerts.onResults).not.toHaveBeenCalled()
+    })
+
+    it('does not break the tick when the sink throws', async () => {
+      const integration = integrationOf('fake', [simpleCheck('a')])
+      const alerts = {
+        onResults: vi.fn(async () => {
+          throw new Error('sink exploded')
+        }),
+      }
+      const s = setup([integration], { alerts })
+      const bad = await s.addConnection(integration)
+      const good = await s.addConnection(integration)
+      await expect(s.scheduler.tick()).resolves.toBeUndefined()
+      expect(alerts.onResults).toHaveBeenCalledTimes(2)
+      expect(s.store.rawResults(bad.id)).toHaveLength(1)
+      expect(s.store.rawResults(good.id)).toHaveLength(1)
+    })
+  })
+
   it('never logs the secret token, even when a check leaks it', async () => {
     const leaky = simpleCheck('leaky', async (ctx) => {
       ctx.logger.warn(`token=${ctx.credentials.token}`, { t: ctx.credentials.token })

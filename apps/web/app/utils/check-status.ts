@@ -6,7 +6,12 @@ import type {
   ApiPath,
   ApiProject,
 } from '~/utils/api-types'
-import type { DiagnosticCheck, NodeDiagnostic, ProjectOverviewData } from '~/utils/diagnostics'
+import type {
+  DiagnosticCheck,
+  NodeDiagnostic,
+  ProjectIncident,
+  ProjectOverviewData,
+} from '~/utils/diagnostics'
 
 const SEVERITY: Record<CheckStatus, number> = { ok: 0, unknown: 1, warning: 2, error: 3 }
 
@@ -137,10 +142,16 @@ export function toProjectPath(path: ApiPath): ProjectPath {
 const NEXT_CHECK_DELAY_MS = 5 * 60 * 1000
 
 /** `nextCheckAt` defaults to five minutes from now (the scheduler's rough cadence). */
-export function toOverview(project: ApiProject, nextCheckAt?: string): ProjectOverviewData {
+export function toOverview(
+  project: ApiProject,
+  incident: ProjectIncident | null = null,
+  openIncidents = 0,
+  nextCheckAt?: string,
+): ProjectOverviewData {
   return {
     name: project.name,
-    incident: null,
+    incident,
+    openIncidents,
     deadlines: [],
     nextCheckAt: nextCheckAt ?? new Date(Date.now() + NEXT_CHECK_DELAY_MS).toISOString(),
   }

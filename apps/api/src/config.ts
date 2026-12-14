@@ -69,6 +69,38 @@ const baseSchema = z.object({
     .transform((v) => v === 'true'),
   // Seconds between two runs of the same connection.
   CHECK_INTERVAL_SECONDS: z.coerce.number().int().min(60).max(86400).default(300),
+  // SMTP server used for email alerts (smtp:// or smtps://, may carry credentials). Unset disables
+  // email alerts. The value is never echoed in error messages.
+  SMTP_URL: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === '' ? undefined : v.trim()))
+    .superRefine((v, ctx) => {
+      if (v === undefined) return
+      if (!/^smtps?:\/\//i.test(v) || !URL.canParse(v)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'SMTP_URL must be a valid smtp:// or smtps:// URL',
+        })
+      }
+    }),
+  // Sender of alert emails. No CR/LF (header injection).
+  ALERTS_EMAIL_FROM: z
+    .string()
+    .default('Switchyard <alertes@switchyard.local>')
+    .refine((v) => v.trim() !== '' && !/[\r\n]/.test(v), 'ALERTS_EMAIL_FROM must be a single line'),
+  // Public URL of the web app, used for dashboard links in alerts (trailing slash stripped).
+  PUBLIC_APP_URL: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === '' ? undefined : v.trim()))
+    .superRefine((v, ctx) => {
+      if (v === undefined) return
+      if (!/^https?:\/\//i.test(v) || !URL.canParse(v)) {
+        ctx.addIssue({ code: 'custom', message: 'PUBLIC_APP_URL must be a valid http(s) URL' })
+      }
+    })
+    .transform((v) => v?.replace(/\/+$/, '')),
 })
 
 const envSchema = baseSchema
@@ -80,6 +112,13 @@ const envSchema = baseSchema
         path: ['SUPABASE_URL'],
         message:
           'SUPABASE_URL must use https:// in production (tokens and keys must not travel in clear text)',
+      })
+    }
+    if (env.PUBLIC_APP_URL !== undefined && new URL(env.PUBLIC_APP_URL).protocol !== 'https:') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['PUBLIC_APP_URL'],
+        message: 'PUBLIC_APP_URL must use https:// in production',
       })
     }
     if (env.DATABASE_SSL === 'disable' && !isLoopbackDatabase(env.DATABASE_URL)) {

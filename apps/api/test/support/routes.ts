@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { defineIntegration } from '@switchyard/plugin-sdk'
 import { createLocalJWKSet } from 'jose'
-import { buildApp } from '../../src/app.js'
+import { buildApp, type BuildAppOptions } from '../../src/app.js'
 import { createTokenVerifier } from '../../src/auth/jwt.js'
 import { createSecretBox, type SecretBox } from '../../src/crypto/secrets.js'
 import { IntegrationRegistry, createDefaultRegistry } from '../../src/integrations/registry.js'
@@ -35,7 +35,7 @@ export const patternIntegration = defineIntegration({
   checks: [],
 })
 
-export function routesApp(signer: Signer) {
+export function routesApp(signer: Signer, extra: Partial<BuildAppOptions> = {}) {
   const config = testConfig()
   const registry = createDefaultRegistry()
   registry.register(fakeIntegration)
@@ -47,7 +47,7 @@ export function routesApp(signer: Signer) {
     config.SUPABASE_URL,
     createLocalJWKSet({ keys: [signer.jwk] }),
   )
-  const app = buildApp({ config, db: fakeDb(), verifyToken, store, registry })
+  const app = buildApp({ config, db: fakeDb(), verifyToken, store, registry, ...extra })
   return { app, store, box, registry: registry satisfies IntegrationRegistry }
 }
 

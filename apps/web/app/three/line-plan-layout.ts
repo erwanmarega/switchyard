@@ -186,7 +186,8 @@ export function computeLinePlan(
         [b.x, b.z],
       ],
       broken,
-      dim: incident !== null && !broken,
+      // Only an outage (broken tracks) dims the rest of the line; a warning leaves it as is.
+      dim: incident !== null && incident.brokenEdgeIds.length > 0 && !broken,
     }
   })
   const trackOf = new Map(tracks.map((t) => [t.edgeId, t]))

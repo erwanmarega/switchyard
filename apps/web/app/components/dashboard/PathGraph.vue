@@ -87,7 +87,9 @@ onMounted(() => {
         <li><span class="ring warn" aria-hidden="true"></span>Attention</li>
         <li><span class="ring bad" aria-hidden="true"></span>Bloqué</li>
         <li><span class="cut" aria-hidden="true"></span>Voie coupée</li>
-        <li v-if="incident"><span class="off" aria-hidden="true"></span>Hors chemin de la panne</li>
+        <li v-if="incident?.brokenEdgeIds.length">
+          <span class="off" aria-hidden="true"></span>Hors chemin de la panne
+        </li>
       </ul>
     </template>
   </section>

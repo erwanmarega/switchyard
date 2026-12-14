@@ -1,7 +1,7 @@
 import type { Logger } from '@switchyard/plugin-sdk'
 import type { IntegrationRegistry } from '../integrations/registry.js'
 import type { SecretBox } from '../crypto/secrets.js'
-import type { DueConnection, SchedulerStore, Store } from '../store/types.js'
+import type { DueConnection, NewCheckResult, SchedulerStore, Store } from '../store/types.js'
 import { runConnectionChecks } from './run-connection.js'
 
 export interface CheckSchedulerOptions {
@@ -19,6 +19,16 @@ export interface CheckSchedulerOptions {
   checkTimeoutMs?: number
   retentionDays?: number
   pruneEveryMs?: number
+  /** Notified after results are stored. Must not throw (errors are logged and swallowed). */
+  alerts?: {
+    onResults(
+      userId: string,
+      projectId: string,
+      connectionId: string,
+      results: NewCheckResult[],
+      signal?: AbortSignal,
+    ): Promise<void>
+  }
   fetch?: typeof fetch
   now?: () => Date
 }
@@ -44,6 +54,7 @@ export function createCheckScheduler(options: CheckSchedulerOptions): CheckSched
     checkTimeoutMs = 15_000,
     retentionDays = 30,
     pruneEveryMs = 3_600_000,
+    alerts,
     fetch: fetchImpl = globalThis.fetch,
     now = () => new Date(),
   } = options
@@ -107,6 +118,15 @@ export function createCheckScheduler(options: CheckSchedulerOptions): CheckSched
         stored,
         statuses: results.map((r) => ({ checkId: r.checkId, status: r.status })),
       })
+      if (stored && alerts && !stopController.signal.aborted) {
+        await alerts.onResults(
+          due.userId,
+          due.projectId,
+          due.connectionId,
+          results,
+          stopController.signal,
+        )
+      }
     } catch (err) {
       logger.error('connection run failed', {
         ...ids,

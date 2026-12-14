@@ -64,13 +64,26 @@ export function withEncryptionKey(
   return { ...entries, SWITCHYARD_ENCRYPTION_KEY: generate() }
 }
 
-function writeEnvFile(relativePath, entries, { encryptionKey = false } = {}) {
+/** Local Mailpit SMTP port exposed by the Supabase stack (`smtp_port` in supabase/config.toml). */
+export const DEFAULT_SMTP_PORT = '54325'
+
+/** `entries` plus the keys listed in `defaults` that `text` does not already set (user values win). */
+export function withDefaults(text, entries, defaults) {
+  const out = { ...entries }
+  for (const [key, value] of Object.entries(defaults)) {
+    if (readEnvValue(text, key) === '') out[key] = value
+  }
+  return out
+}
+
+function writeEnvFile(relativePath, entries, { encryptionKey = false, defaults = {} } = {}) {
   const path = join(root, relativePath)
   const example = `${path}.example`
   const source = existsSync(path) ? path : existsSync(example) ? example : null
   const text = source ? readFileSync(source, 'utf8') : ''
   // Never overwrite an existing key: stored tokens would become unreadable.
   if (encryptionKey) entries = withEncryptionKey(text, entries)
+  entries = withDefaults(text, entries, defaults)
   // Atomic replace (temp file + rename): a crash mid-write must never lose the encryption key.
   const tmp = `${path}.${process.pid}.tmp`
   writeFileSync(tmp, upsertEnv(text, entries), { mode: 0o600 })
@@ -93,7 +106,14 @@ function main() {
   writeEnvFile(
     'apps/api/.env',
     { DATABASE_URL: status.DB_URL, SUPABASE_URL: status.API_URL },
-    { encryptionKey: true },
+    {
+      encryptionKey: true,
+      // Email alerts land in the local Mailpit (web UI: http://127.0.0.1:54324). Never overwritten.
+      defaults: {
+        SMTP_URL: `smtp://127.0.0.1:${DEFAULT_SMTP_PORT}`,
+        PUBLIC_APP_URL: 'http://localhost:3000',
+      },
+    },
   )
   writeEnvFile('apps/web/.env', {
     SUPABASE_URL: status.API_URL,

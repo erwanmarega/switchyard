@@ -125,7 +125,7 @@ Le bleu a aussi un rôle fonctionnel : neutre, il ne se confond pas avec les **c
 - [ ] Intégration Stripe
 - [x] Intégration Cloudflare
 - [x] Intégration Railway
-- [ ] Alertes (webhook Discord/Slack, email)
+- [x] Alertes (Discord, email)
 - [ ] Historique des vérifications
 - [ ] Image Docker et documentation d'installation
 - [ ] Guide pour écrire une nouvelle intégration
@@ -201,6 +201,8 @@ Vérifications, toutes les `CHECK_INTERVAL_SECONDS` :
 | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Dernier déploiement de production        | `ok` s'il est en ligne ou en cours depuis moins de 30 min ; `error` s'il a échoué ; `warning` s'il est annulé, bloqué depuis plus de 30 min ou absent                              |
 | Variables preview absentes en production | `warning` avec la liste des **noms** des variables définies en preview (hors variables propres à une branche) mais pas en production ; les valeurs ne sont jamais lues ni stockées |
+| Domaines du projet                       | `error` si un domaine de production est mal configuré (DNS ou certificat) ; `warning` s'il n'est pas vérifié. Au plus 10 domaines contrôlés par passage                            |
+| Échecs de production en série            | `warning` après 1 ou 2 déploiements de production en échec depuis le dernier réussi ; `error` à partir de 3                                                                        |
 
 **Vercel ne propose pas de token en lecture seule** : un token peut aussi déployer, supprimer des projets ou lire les valeurs des variables. Switchyard n'appelle que deux routes en `GET` sur `api.vercel.com` (imposé par le runner), mais limitez quand même le risque :
 
@@ -212,16 +214,18 @@ Vérifications, toutes les `CHECK_INTERVAL_SECONDS` :
 
 Une connexion Cloudflare demande :
 
-- **Token API** (secret, chiffré au repos) : _My Profile → API Tokens → Create Token → Custom token_, limité à la zone voulue, avec uniquement les permissions **Zone → Zone → Read**, **Zone → DNS → Read** et **Zone → SSL and Certificates → Read**. Cloudflare permet un vrai token en lecture seule : n'en donnez pas d'autre.
+- **Token API** (secret, chiffré au repos) : _My Profile → API Tokens → Create Token → Custom token_, limité à la zone voulue, avec uniquement les permissions **Zone → Zone → Read**, **Zone → DNS → Read**, **Zone → SSL and Certificates → Read** et **Zone → Zone Settings → Read**. Sans cette dernière, les vérifications « Chiffrement SSL/TLS » et « Réglages oubliés » restent en `warning` (« Permission manquante »). Cloudflare permet un vrai token en lecture seule : n'en donnez pas d'autre.
 - **Zone** : l'id de la zone (32 caractères hexadécimaux), visible dans la page _Overview_ du domaine.
 - **Nom DNS à vérifier** (facultatif) : le nom à contrôler, par défaut le domaine de la zone.
 - **Cible attendue** (facultatif) : la cible CNAME ou l'IP vers laquelle ce nom doit pointer (ex. `cname.vercel-dns.com`).
 
-| Vérification       | Résultat                                                                                                                                       |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Zone active        | `ok` si la zone est active ; `warning` si elle est en pause ou pas encore activée ; `error` si elle n'utilise plus les serveurs Cloudflare     |
-| Certificat SSL     | `ok` s'il expire dans 14 jours ou plus ; `warning` en dessous ou si un certificat est en échec ; `error` s'il a expiré ou si aucun n'est actif |
-| Enregistrement DNS | `error` si le nom n'a aucun enregistrement A, AAAA ou CNAME, ou s'il ne pointe pas vers la cible attendue                                      |
+| Vérification        | Résultat                                                                                                                                           |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Zone active         | `ok` si la zone est active ; `warning` si elle est en pause ou pas encore activée ; `error` si elle n'utilise plus les serveurs Cloudflare         |
+| Certificat SSL      | `ok` s'il expire dans 14 jours ou plus ; `warning` en dessous ou si un certificat est en échec ; `error` s'il a expiré ou si aucun n'est actif     |
+| Enregistrement DNS  | `error` si le nom n'a aucun enregistrement A, AAAA ou CNAME, ou s'il ne pointe pas vers la cible attendue                                          |
+| Chiffrement SSL/TLS | `error` si le SSL est désactivé ; `warning` en mode Flexible (trafic en clair entre Cloudflare et le serveur) ou si TLS 1.0/1.1 est encore accepté |
+| Réglages oubliés    | `warning` si le Development Mode ou le mode Under Attack est actif, si le niveau de sécurité est désactivé ou si Always Use HTTPS est coupé        |
 
 ### Intégration Railway
 
@@ -233,6 +237,16 @@ Une connexion Railway demande un **token de projet** (secret, chiffré au repos)
 | Services arrêtés ou supprimés | `warning` avec la liste des services sans déploiement actif (supprimé, ignoré ou jamais déployé)                      |
 
 **Railway ne propose pas de token en lecture seule** : le token de projet est le plus restreint (un projet, un environnement), mais il peut aussi déployer ou modifier les services. L'API Railway étant en GraphQL, l'intégration a besoin du `POST` vers `backboard.railway.com` ; les requêtes envoyées sont des constantes du code, sans aucune mutation. Chaque passage fait 2 requêtes : sur l'offre gratuite (100 requêtes par heure), gardez `CHECK_INTERVAL_SECONDS` à 300 ou plus.
+
+### Alertes
+
+Chaque projet peut avoir jusqu'à 10 canaux d'alerte (Discord ou email). Une alerte part quand l'état d'une connexion change : **incident ouvert** (une vérification passe en `warning` ou `error`), **incident aggravé** (de `warning` à `error`) ou **incident résolu**. Une baisse de gravité (de `error` à `warning`) n'envoie rien, et les résultats `unknown` sont ignorés. Chaque canal est limité à **20 alertes par heure** (les messages « résolu » ont leur propre budget de 20 par heure, pour qu'une rafale d'alertes ne les empêche pas de partir) ; au total, un utilisateur ne reçoit pas plus de **50 emails par heure**, tous canaux confondus ; le bouton de test est limité à un envoi toutes les 30 secondes.
+
+**Discord.** Créez un webhook : _Paramètres du salon → Intégrations → Webhooks → Nouveau webhook → Copier l'URL du webhook_, puis collez-la dans Switchyard. L'URL du webhook est un secret (quiconque la possède peut poster dans le salon) : elle est chiffrée au repos et n'est jamais renvoyée par l'API. Seules les URL `https://discord.com/api/webhooks/...` sont acceptées.
+
+**Email.** Les emails sont envoyés uniquement à l'adresse **confirmée** du compte connecté, résolue au moment de l'envoi (elle n'est jamais enregistrée sur le canal ni lue depuis le jeton) : si elle n'est pas confirmée, aucun email n'est envoyé et la création d'un canal email est refusée. Cela suppose d'activer la confirmation d'email dans Supabase (`enable_confirmations` dans `supabase/config.toml`, ou « Confirm email » sur Supabase hébergé). Il faut configurer `SMTP_URL` (`smtp://` ou `smtps://`) et, si besoin, `ALERTS_EMAIL_FROM` ; sans `SMTP_URL`, les canaux email sont désactivés. En local, le Supabase CLI fournit Mailpit (boîte de réception : http://127.0.0.1:54324) : lancez `npm run db:env`, puis, si `supabase/config.toml` a changé, redémarrez Supabase avec `npm run db:stop && npm run db:start`. Attention : en local, `supabase/config.toml` désactive la confirmation d'email ; selon la façon dont un compte local a été créé, il peut donc être confirmé ou non (lien de confirmation dans Mailpit). Un compte non confirmé ne peut pas recevoir d'alertes par email.
+
+`PUBLIC_APP_URL` (par exemple `https://app.example.com`) sert à ajouter un lien vers le tableau de bord dans les alertes.
 
 ### Workspaces
 

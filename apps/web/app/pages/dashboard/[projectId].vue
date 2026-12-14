@@ -6,6 +6,7 @@ import { useApi } from '~/composables/useApi'
 import type { ApiPath } from '~/utils/api-types'
 import { buildNodeView, toOverview, toProjectPath } from '~/utils/check-status'
 import { checksRefreshDelay } from '~/utils/checks-refresh'
+import { toProjectIncident } from '~/utils/incidents'
 
 definePageMeta({ middleware: 'auth' })
 
@@ -19,7 +20,7 @@ const validId = ID_PATTERN.test(projectId)
 const api = useApi()
 // Each source loads independently and in parallel; an invalid id never hits the API.
 const guarded = <T,>(load: () => Promise<T>) => (validId ? load() : Promise.resolve(null))
-const [project, path, connections, checks, integrations] = await Promise.all([
+const [project, path, connections, checks, integrations, alerts, incidents] = await Promise.all([
   useAsyncData(`project-${projectId}`, () => guarded(() => api.getProject(projectId))),
   useAsyncData(`project-${projectId}-path`, () => guarded(() => api.getPath(projectId))),
   useAsyncData(`project-${projectId}-connections`, () =>
@@ -27,6 +28,14 @@ const [project, path, connections, checks, integrations] = await Promise.all([
   ),
   useAsyncData(`project-${projectId}-checks`, () => guarded(() => api.listChecks(projectId))),
   useAsyncData('integrations', () => api.listIntegrations()),
+  // Not critical: a failure is shown by the alerts panel only.
+  useAsyncData(`project-${projectId}-alerts`, () =>
+    guarded(() => api.listAlertChannels(projectId)),
+  ),
+  // Not critical: without incidents the banner is simply not shown.
+  useAsyncData(`project-${projectId}-incidents`, () =>
+    guarded(() => api.listIncidents(projectId, { state: 'open' })),
+  ),
 ])
 
 const critical = [project, path, connections, checks]
@@ -59,7 +68,22 @@ const nodeView = computed(() =>
     : { statuses: {}, diagnostics: {} },
 )
 const projectPath = computed(() => toProjectPath(path.data.value ?? { nodes: [], edges: [] }))
-const overview = computed(() => (project.data.value ? toOverview(project.data.value) : null))
+const openIncidents = computed(() => incidents.data.value?.incidents ?? [])
+const incident = computed(() =>
+  ready.value
+    ? toProjectIncident(
+        openIncidents.value,
+        projectPath.value,
+        connections.data.value!,
+        integrations.data.value ?? [],
+      )
+    : null,
+)
+const overview = computed(() =>
+  project.data.value
+    ? toOverview(project.data.value, incident.value, openIncidents.value.length)
+    : null,
+)
 const pathErrors = computed(() => validatePath(projectPath.value))
 
 const selectedId = ref<string | null>(null)
@@ -75,11 +99,13 @@ function onSaved(saved: ApiPath) {
 
 async function onConnectionsChanged() {
   // A deleted connection detaches nodes, so the path is refetched along with the checks.
-  await Promise.all([connections.refresh(), checks.refresh(), path.refresh()])
+  await Promise.all([connections.refresh(), checks.refresh(), path.refresh(), incidents.refresh()])
 }
 
+const alertsError = computed(() => (alerts.error.value ? 'Impossible de charger les alertes.' : ''))
+
 async function retry() {
-  await Promise.all([...critical, integrations].map((d) => d.refresh()))
+  await Promise.all([...critical, integrations, alerts, incidents].map((d) => d.refresh()))
 }
 
 // Recursive timeout so the delay follows the data: fast while a connection awaits its first result.
@@ -89,7 +115,9 @@ function scheduleRefresh() {
   if (stopped) return
   const delay = checksRefreshDelay(connections.data.value ?? [], checks.data.value ?? [])
   timer = setTimeout(async () => {
-    if (document.visibilityState === 'visible' && ready.value) await checks.refresh()
+    if (document.visibilityState === 'visible' && ready.value) {
+      await Promise.all([checks.refresh(), incidents.refresh()])
+    }
     scheduleRefresh()
   }, delay)
 }
@@ -126,6 +154,10 @@ onBeforeUnmount(() => {
           Les résultats n'ont pas pu être actualisés. Dernières données affichées.
         </p>
 
+        <div v-if="overview.incident" class="incident-slot">
+          <DashboardIncidentBanner :incident="overview.incident" />
+        </div>
+
         <DashboardPathEditor
           v-if="editing"
           :project-id="projectId"
@@ -155,7 +187,7 @@ onBeforeUnmount(() => {
               :statuses="nodeView.statuses"
               :diagnostics="nodeView.diagnostics"
               :errors="pathErrors"
-              :incident="null"
+              :incident="overview.incident"
               :selected-id="selectedId"
               @select="selectedId = $event"
             >
@@ -172,7 +204,7 @@ onBeforeUnmount(() => {
               :node="selectedNode"
               :status="nodeView.statuses[selectedNode.id] ?? 'unknown'"
               :diagnostic="nodeView.diagnostics[selectedNode.id]"
-              :incident="null"
+              :incident="overview.incident"
               @close="selectedId = null"
             />
             <DashboardOverviewPanel v-else :project="overview" :path="projectPath" />
@@ -186,6 +218,21 @@ onBeforeUnmount(() => {
             :integrations="integrations.data.value ?? []"
             :checks="checks.data.value!"
             @changed="onConnectionsChanged"
+          />
+        </section>
+        <section id="alerts" class="section">
+          <DashboardAlertsPanel
+            :project-id="projectId"
+            :data="alerts.data.value ?? null"
+            :error="alertsError"
+            @changed="alerts.refresh()"
+          />
+        </section>
+        <section id="history" class="section">
+          <DashboardHistoryPanel
+            :project-id="projectId"
+            :connections="connections.data.value!"
+            :integrations="integrations.data.value ?? []"
           />
         </section>
         <section id="integrations" class="section">
@@ -274,6 +321,9 @@ onBeforeUnmount(() => {
   background: var(--signal);
   color: #fff;
   font-weight: 600;
+}
+.incident-slot {
+  padding-top: 20px;
 }
 .columns {
   display: flex;

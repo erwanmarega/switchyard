@@ -177,12 +177,27 @@ describe('toOverview', () => {
   afterEach(() => vi.useRealTimers())
 
   it('uses the given nextCheckAt', () => {
-    expect(toOverview(project, '2026-11-23T13:36:00Z')).toEqual({
+    expect(toOverview(project, null, 0, '2026-11-23T13:36:00Z')).toEqual({
       name: 'Boutique',
       incident: null,
+      openIncidents: 0,
       deadlines: [],
       nextCheckAt: '2026-11-23T13:36:00Z',
     })
+  })
+
+  it('carries the incident and its count', () => {
+    const incident = {
+      message: 'm',
+      since: 's',
+      causeNodeId: 'a',
+      symptomNodeId: 'a',
+      brokenEdgeIds: [],
+      causeTag: 't',
+    }
+    const overview = toOverview(project, incident, 3)
+    expect(overview.incident).toBe(incident)
+    expect(overview.openIncidents).toBe(3)
   })
 
   it('defaults to five minutes from now', () => {

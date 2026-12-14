@@ -90,6 +90,74 @@ export interface UpdateConnectionBody {
   credentials?: Record<string, string>
 }
 
+export type AlertChannelKind = 'discord' | 'email'
+
+export interface ApiAlertChannel {
+  id: string
+  projectId: string
+  kind: AlertChannelKind
+  label: string
+  enabled: boolean
+  /** The email address, or "Webhook Discord" (the webhook URL is never returned). */
+  destination: string
+  lastDeliveryAt: string | null
+  lastDeliveryOk: boolean | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ApiAlertChannelList {
+  channels: ApiAlertChannel[]
+  emailAvailable: boolean
+  /** Confirmed account email, empty when unconfirmed. */
+  accountEmail: string
+  emailVerified: boolean
+}
+
+export type CreateAlertChannelBody =
+  { kind: 'discord'; label: string; webhookUrl: string } | { kind: 'email'; label: string }
+
+export interface UpdateAlertChannelBody {
+  label?: string
+  enabled?: boolean
+  webhookUrl?: string
+}
+
+export interface ApiIncident {
+  id: string
+  connectionId: string
+  severity: 'warning' | 'error'
+  summary: string
+  openedAt: string
+  resolvedAt: string | null
+}
+
+export interface ApiIncidentList {
+  incidents: ApiIncident[]
+  nextBefore: string | null
+}
+
+export type HistoryRange = '24h' | '7d'
+
+export interface ApiHistorySegment {
+  status: CheckStatus
+  from: string
+  to: string
+  message: string
+}
+
+export interface ApiHistorySeries {
+  connectionId: string
+  checkId: string
+  segments: ApiHistorySegment[]
+}
+
+export interface ApiCheckHistory {
+  from: string
+  to: string
+  series: ApiHistorySeries[]
+}
+
 export type SavePathBody = ApiPath
 
 /** @deprecated Alias kept for compatibility; use `ApiIntegration`. */

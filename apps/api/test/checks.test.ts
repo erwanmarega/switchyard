@@ -172,3 +172,61 @@ describe('GET /api/projects/:projectId/checks', () => {
     ).toBe(false)
   })
 })
+
+describe('GET /api/projects/:id/checks/history', () => {
+  const history = (
+    projectId: string,
+    qs = '',
+    headers: { authorization: string } | undefined = a,
+  ) => app.inject({ method: 'GET', url: `/api/projects/${projectId}/checks/history${qs}`, headers })
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
+  const H = 3600_000
+
+  it('requires authentication', async () => {
+    expect((await history(uid(), '', {} as { authorization: string })).statusCode).toBe(401)
+  })
+
+  it('returns status segments within the range', async () => {
+    const { projectId, connectionId } = await projectWithConnection()
+    await ctx.store.insertCheckResults(USER_ID, projectId, connectionId, [
+      result('c', { status: 'ok', message: 'old', checkedAt: ago(30 * H) }),
+      result('c', { status: 'ok', message: 'a', checkedAt: ago(3 * H) }),
+      result('c', { status: 'error', message: 'b', checkedAt: ago(2 * H) }),
+      result('c', { status: 'error', message: 'c', checkedAt: ago(1 * H) }),
+    ])
+    const res = await history(projectId)
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(Date.parse(body.to) - Date.parse(body.from)).toBe(24 * H)
+    expect(body.series).toHaveLength(1)
+    const [s] = body.series
+    expect(s).toMatchObject({ connectionId, checkId: 'c' })
+    expect(
+      s.segments.map((x: { status: string; message: string }) => [x.status, x.message]),
+    ).toEqual([
+      ['ok', 'a'],
+      ['error', 'c'],
+    ])
+    expect(s.segments[0].to).toBe(s.segments[1].from)
+
+    const week = (await history(projectId, '?range=7d')).json()
+    expect(Date.parse(week.to) - Date.parse(week.from)).toBe(7 * 24 * H)
+    expect(week.series[0].segments).toHaveLength(2)
+    expect((await history(projectId, '?range=24h')).statusCode).toBe(200)
+  })
+
+  it('rejects an invalid range or extra query keys', async () => {
+    const { projectId } = await projectWithConnection()
+    for (const qs of ['?range=30d', '?range=', '?foo=1']) {
+      const res = await history(projectId, qs)
+      expect(res.statusCode).toBe(400)
+      expect(res.json().error).toBe('Requête invalide.')
+    }
+  })
+
+  it('is scoped to the owner', async () => {
+    const { projectId } = await projectWithConnection()
+    expect((await history(projectId, '', b)).statusCode).toBe(404)
+    expect((await history(uid())).statusCode).toBe(404)
+  })
+})

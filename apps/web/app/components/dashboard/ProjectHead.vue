@@ -11,7 +11,7 @@ const props = defineProps<{
   path: ProjectPath
 }>()
 
-const incidentCount = computed(() => (props.project.incident ? 1 : 0))
+const incidentCount = computed(() => props.project.openIncidents)
 const isEmpty = computed(() => props.path.nodes.length === 0)
 const incidentLabel = computed(
   () => `${incidentCount.value} ${incidentCount.value > 1 ? 'incidents' : 'incident'} en cours`,
@@ -56,7 +56,7 @@ const relative = computed(() => {
         <span v-if="isEmpty" class="cell pill empty">
           <span class="lamp unknown" aria-hidden="true"></span>Aucun outil connecté
         </span>
-        <span v-else-if="project.incident" class="cell pill bad">
+        <span v-else-if="incidentCount > 0" class="cell pill bad">
           <span class="lamp" aria-hidden="true"></span>{{ incidentLabel }}
         </span>
         <span v-else class="cell pill ok">

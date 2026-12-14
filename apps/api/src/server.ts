@@ -1,9 +1,20 @@
+import { createNotifier, createSmtpMailer } from './alerts/notify.js'
 import { buildApp } from './app.js'
 import { loadConfig } from './config.js'
 import { startupWarnings } from './startup.js'
 
 const config = loadConfig()
-const app = buildApp({ logger: true, config, startScheduler: true })
+const mailer = config.SMTP_URL ? createSmtpMailer(config.SMTP_URL) : null
+const notifier = createNotifier({
+  mailer,
+  from: config.ALERTS_EMAIL_FROM,
+  publicAppUrl: config.PUBLIC_APP_URL,
+})
+const app = buildApp({ logger: true, config, notifier, startScheduler: true })
+app.log.info(
+  { emailAlerts: notifier.emailEnabled },
+  notifier.emailEnabled ? 'email alerts enabled' : 'email alerts disabled (SMTP_URL not set)',
+)
 
 async function shutdown(signal: string): Promise<void> {
   app.log.info({ signal }, 'shutting down')

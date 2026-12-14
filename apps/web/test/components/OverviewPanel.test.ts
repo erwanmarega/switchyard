@@ -17,6 +17,13 @@ describe('OverviewPanel', () => {
     expect(wrapper.text()).toContain('Prochaine vérification à 14h36')
   })
 
+  it('shows the real open incident count', () => {
+    const project = { ...demoProject, openIncidents: 3 }
+    const wrapper = mount(OverviewPanel, { props: { project, path: demoPath } })
+    expect(wrapper.findAll('.num')[2]!.text()).toBe('3')
+    expect(wrapper.findAll('.unit')[2]!.text()).toBe('incidents')
+  })
+
   it('counts zero incidents for a healthy project', () => {
     const wrapper = mount(OverviewPanel, { props: { project: demoHealthyProject, path: demoPath } })
     expect(wrapper.findAll('.num')[2]!.text()).toBe('0')

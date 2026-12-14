@@ -86,6 +86,38 @@ describe('useApi requests', () => {
     )
   })
 
+  it('manages alert channels', async () => {
+    const api = useApi()
+    const list = { channels: [], emailAvailable: true, accountEmail: 'a@b.c', emailVerified: true }
+    fetchMock.mockResolvedValue(list)
+    expect(await api.listAlertChannels('a/b')).toEqual(list)
+    expect(fetchMock.mock.calls[0]![0]).toBe('/api/projects/a%2Fb/alert-channels')
+    fetchMock.mockResolvedValue({ channel: { id: 'x' } })
+    const body = { kind: 'email' as const, label: 'Moi' }
+    expect(await api.createAlertChannel('p', body)).toEqual({ id: 'x' })
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/api/projects/p/alert-channels',
+      expect.objectContaining({ method: 'POST', body }),
+    )
+    await api.updateAlertChannel('p', '../c', { enabled: false })
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/api/projects/p/alert-channels/..%2Fc',
+      expect.objectContaining({ method: 'PATCH', body: { enabled: false } }),
+    )
+    fetchMock.mockResolvedValue(undefined)
+    expect(await api.deleteAlertChannel('p', 'c')).toBeUndefined()
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/api/projects/p/alert-channels/c',
+      expect.objectContaining({ method: 'DELETE' }),
+    )
+    fetchMock.mockResolvedValue({ ok: true })
+    expect(await api.testAlertChannel('p', 'c')).toEqual({ ok: true })
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/api/projects/p/alert-channels/c/test',
+      expect.objectContaining({ method: 'POST' }),
+    )
+  })
+
   it('gets and saves the path, lists checks and integrations', async () => {
     const api = useApi()
     const path = { nodes: [], edges: [] }
@@ -138,6 +170,25 @@ describe('useApi errors', () => {
     fetchMock.mockRejectedValue({ statusCode: 500 })
     const e = await fail(useApi().listProjects())
     expect(e.message).toBe('Une erreur est survenue.')
+  })
+
+  it('lists incidents with an encoded id and a query string', async () => {
+    fetchMock.mockResolvedValue({ incidents: [], nextBefore: null })
+    const api = useApi()
+    await api.listIncidents('a/b')
+    expect(fetchMock.mock.calls[0]![0]).toBe('/api/projects/a%2Fb/incidents')
+    await api.listIncidents('p', { state: 'all', limit: 20, before: '2026-01-01T10:00:00.000Z' })
+    expect(fetchMock.mock.calls[1]![0]).toBe(
+      '/api/projects/p/incidents?state=all&limit=20&before=2026-01-01T10%3A00%3A00.000Z',
+    )
+    await api.listIncidents('p', { state: 'open' })
+    expect(fetchMock.mock.calls[2]![0]).toBe('/api/projects/p/incidents?state=open')
+  })
+
+  it('fetches the check history for a range', async () => {
+    fetchMock.mockResolvedValue({ from: 'a', to: 'b', series: [] })
+    expect(await useApi().checkHistory('a/b', '7d')).toEqual({ from: 'a', to: 'b', series: [] })
+    expect(fetchMock.mock.calls[0]![0]).toBe('/api/projects/a%2Fb/checks/history?range=7d')
   })
 
   it('reports an unreachable server on network failure', async () => {

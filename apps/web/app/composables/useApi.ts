@@ -1,12 +1,19 @@
 import { useAuth } from '~/composables/useAuth'
 import type {
+  ApiAlertChannel,
+  ApiAlertChannelList,
+  ApiCheckHistory,
   ApiCheckResult,
   ApiConnection,
+  ApiIncidentList,
   ApiIntegration,
   ApiIssue,
   ApiPath,
   ApiProject,
+  CreateAlertChannelBody,
   CreateConnectionBody,
+  HistoryRange,
+  UpdateAlertChannelBody,
   UpdateConnectionBody,
 } from '~/utils/api-types'
 
@@ -85,6 +92,8 @@ export function useApi() {
   const project = (id: string) => `/api/projects/${seg(id)}`
   const connection = (projectId: string, id: string) =>
     `${project(projectId)}/connections/${seg(id)}`
+  const alertChannels = (projectId: string) => `${project(projectId)}/alert-channels`
+  const alertChannel = (projectId: string, id: string) => `${alertChannels(projectId)}/${seg(id)}`
 
   return {
     listProjects: async () => (await request<{ projects: ApiProject[] }>('/api/projects')).projects,
@@ -129,6 +138,42 @@ export function useApi() {
       ).path,
     listChecks: async (projectId: string) =>
       (await request<{ checks: ApiCheckResult[] }>(`${project(projectId)}/checks`)).checks,
+    listIncidents: (
+      projectId: string,
+      options: { state?: 'open' | 'all'; limit?: number; before?: string } = {},
+    ) => {
+      const query = new URLSearchParams()
+      if (options.state) query.set('state', options.state)
+      if (options.limit !== undefined) query.set('limit', String(options.limit))
+      if (options.before) query.set('before', options.before)
+      const qs = query.toString()
+      return request<ApiIncidentList>(`${project(projectId)}/incidents${qs ? `?${qs}` : ''}`)
+    },
+    checkHistory: (projectId: string, range: HistoryRange) =>
+      request<ApiCheckHistory>(
+        `${project(projectId)}/checks/history?${new URLSearchParams({ range }).toString()}`,
+      ),
+    listAlertChannels: (projectId: string) =>
+      request<ApiAlertChannelList>(alertChannels(projectId)),
+    createAlertChannel: async (projectId: string, body: CreateAlertChannelBody) =>
+      (
+        await request<{ channel: ApiAlertChannel }>(alertChannels(projectId), {
+          method: 'POST',
+          body,
+        })
+      ).channel,
+    updateAlertChannel: async (projectId: string, id: string, body: UpdateAlertChannelBody) =>
+      (
+        await request<{ channel: ApiAlertChannel }>(alertChannel(projectId, id), {
+          method: 'PATCH',
+          body,
+        })
+      ).channel,
+    deleteAlertChannel: async (projectId: string, id: string): Promise<void> => {
+      await request<void>(alertChannel(projectId, id), { method: 'DELETE' })
+    },
+    testAlertChannel: (projectId: string, id: string) =>
+      request<{ ok: true }>(`${alertChannel(projectId, id)}/test`, { method: 'POST' }),
     listIntegrations: async () =>
       (await request<{ integrations: ApiIntegration[] }>('/api/integrations')).integrations,
   }

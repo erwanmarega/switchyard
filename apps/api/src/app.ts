@@ -4,6 +4,8 @@ import Fastify, {
   type FastifyReply,
   type FastifyRequest,
 } from 'fastify'
+import { createChannelLimiter, createNotifier, type Notifier } from './alerts/notify.js'
+import { createAlertService, type AlertService } from './alerts/service.js'
 import { createRequireAuth } from './auth/guard.js'
 import { createTokenVerifier, remoteKeySet, type TokenVerifier } from './auth/jwt.js'
 import { loadConfig, type Config } from './config.js'
@@ -11,6 +13,7 @@ import { createSecretBox, type SecretBox } from './crypto/secrets.js'
 import { openDatabase, type Database, type PostgresDatabase } from './db/index.js'
 import { createDefaultRegistry, type IntegrationRegistry } from './integrations/registry.js'
 import { createCheckScheduler } from './checks/scheduler.js'
+import { alertChannelRoutes } from './routes/alert-channels.js'
 import { checkRoutes } from './routes/checks.js'
 import { connectionRoutes } from './routes/connections.js'
 import { pathRoutes } from './routes/path.js'
@@ -32,6 +35,10 @@ export interface BuildAppOptions {
   secretBox?: SecretBox
   /** Defaults to local verification against the Supabase JWKS; tests inject their own keys. */
   verifyToken?: TokenVerifier
+  /** Defaults to a notifier without email (Discord only). */
+  notifier?: Notifier
+  /** Defaults to the service built from the store, registry, secret box and `notifier`. */
+  alerts?: AlertService
   /** Starts the background check scheduler on ready. Defaults to false; tests never start it. */
   startScheduler?: boolean
 }
@@ -75,12 +82,38 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     await db.close()
   })
 
+  const notifier =
+    options.notifier ??
+    createNotifier({
+      mailer: null,
+      from: config.ALERTS_EMAIL_FROM,
+      publicAppUrl: config.PUBLIC_APP_URL,
+    })
+  const logCall =
+    (log: FastifyInstance['log'], level: 'debug' | 'info' | 'warn' | 'error') =>
+    (message: string, meta?: Record<string, unknown>) =>
+      log[level](meta ?? {}, message)
+  const alertLog = app.log.child({ component: 'alerts' })
+  const alerts =
+    options.alerts ??
+    createAlertService({
+      store,
+      registry,
+      box: secretBox,
+      notifier,
+      // At most 20 alerts per hour and per channel.
+      limiter: createChannelLimiter({ max: 20, windowMs: 3_600_000 }),
+      logger: {
+        debug: logCall(alertLog, 'debug'),
+        info: logCall(alertLog, 'info'),
+        warn: logCall(alertLog, 'warn'),
+        error: logCall(alertLog, 'error'),
+      },
+    })
+
   if (options.startScheduler && config.CHECKS_ENABLED && ownedDb) {
     const log = app.log.child({ component: 'check-scheduler' })
-    const call =
-      (level: 'debug' | 'info' | 'warn' | 'error') =>
-      (message: string, meta?: Record<string, unknown>) =>
-        log[level](meta ?? {}, message)
+    const call = (level: 'debug' | 'info' | 'warn' | 'error') => logCall(log, level)
     const scheduler = createCheckScheduler({
       store,
       scheduler: createPostgresSchedulerStore(ownedDb.sql),
@@ -93,6 +126,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         error: call('error'),
       },
       intervalSeconds: config.CHECK_INTERVAL_SECONDS,
+      alerts,
     })
     app.addHook('onReady', async () => scheduler.start())
     // preClose runs before the server and the onClose hooks, so the db is still open here.
@@ -175,6 +209,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   app.register(connectionRoutes(store, registry, secretBox))
   app.register(pathRoutes(store))
   app.register(checkRoutes(store))
+  app.register(alertChannelRoutes(store, secretBox, notifier, alerts))
 
   return app
 }

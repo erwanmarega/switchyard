@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
-// @ts-expect-error plain .mjs script without type declarations
-import { readEnvValue, withEncryptionKey } from '../../../scripts/sync-supabase-env.mjs'
+import {
+  readEnvValue,
+  withDefaults,
+  withEncryptionKey,
+  // @ts-expect-error plain .mjs script without type declarations
+} from '../../../scripts/sync-supabase-env.mjs'
 
 describe('readEnvValue', () => {
   it('reads plain, quoted and spaced values', () => {
@@ -38,5 +42,18 @@ describe('withEncryptionKey', () => {
   it('generates a 32-byte base64 key by default', () => {
     const out = withEncryptionKey('', {})
     expect(Buffer.from(out.SWITCHYARD_ENCRYPTION_KEY, 'base64')).toHaveLength(32)
+  })
+})
+
+describe('withDefaults', () => {
+  it('adds missing or empty keys only', () => {
+    const defaults = { SMTP_URL: 'smtp://127.0.0.1:54325', PUBLIC_APP_URL: 'http://localhost:3000' }
+    expect(withDefaults('', { A: '1' }, defaults)).toEqual({ A: '1', ...defaults })
+    expect(withDefaults('SMTP_URL=\n', {}, defaults)).toEqual(defaults)
+  })
+
+  it('never overwrites a value the user already set', () => {
+    const out = withDefaults('SMTP_URL=smtp://real:25\n', {}, { SMTP_URL: 'x', B: 'y' })
+    expect(out).toEqual({ B: 'y' })
   })
 })

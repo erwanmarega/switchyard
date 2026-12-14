@@ -124,6 +124,7 @@ describe('loadConfig', () => {
       TRUST_PROXY: ['127.0.0.1', '::1'],
       CHECKS_ENABLED: true,
       CHECK_INTERVAL_SECONDS: 300,
+      ALERTS_EMAIL_FROM: 'Switchyard <alertes@switchyard.local>',
     })
   })
 
