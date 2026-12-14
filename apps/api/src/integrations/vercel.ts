@@ -6,6 +6,11 @@ const API_BASE = 'https://api.vercel.com'
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 const STALE_BUILD_MS = 30 * 60 * 1000
 const MAX_LISTED_KEYS = 50
+const DOMAINS_PAGE_LIMIT = 100
+const MAX_DOMAIN_CONFIG_CALLS = 10
+const MAX_DOMAIN_DETAILS = 20
+const MAX_DOMAIN_NAMES_IN_MESSAGE = 5
+const FAILURES_WINDOW = 10
 
 const PROJECT_ID_PATTERN = '[A-Za-z0-9][A-Za-z0-9._-]{0,99}'
 const TEAM_ID_PATTERN = '[A-Za-z0-9][A-Za-z0-9_-]{0,99}'
@@ -14,6 +19,10 @@ const TEAM_ID_RE = new RegExp(`^(?:${TEAM_ID_PATTERN})$`)
 const ERROR_CODE_RE = /^[A-Z0-9_]{1,64}$/
 const STATE_RE = /^[A-Z_]{1,32}$/
 const DEPLOYMENT_ID_RE = /^dpl_[A-Za-z0-9]{1,64}$/
+const HOSTNAME_RE =
+  /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/
+const IPV4_RE = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/
+const CONFIGURED_BY_RE = /^[A-Za-z0-9-]{1,16}$/
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,255}$/
 
 const MSG_UNEXPECTED = 'Vercel injoignable ou réponse inattendue.'
@@ -29,6 +38,32 @@ const deploymentsSchema = z.object({
       errorCode: z.string().nullish(),
     }),
   ),
+})
+
+const domainsSchema = z.object({
+  domains: z.array(
+    z.object({
+      name: z.string(),
+      verified: z.boolean().optional(),
+      redirect: z.string().nullish(),
+      gitBranch: z.string().nullish(),
+      customEnvironmentId: z.string().nullish(),
+    }),
+  ),
+  pagination: z.object({ next: z.unknown().nullish() }).nullish(),
+})
+
+const domainConfigSchema = z.object({
+  misconfigured: z.boolean(),
+  configuredBy: z.string().nullish().catch(undefined),
+  recommendedIPv4: z
+    .array(z.object({ value: z.array(z.string()) }))
+    .nullish()
+    .catch(undefined),
+  recommendedCNAME: z
+    .array(z.object({ value: z.string() }))
+    .nullish()
+    .catch(undefined),
 })
 
 const envEntrySchema = z.object({
@@ -278,6 +313,215 @@ const envPreviewOnlyCheck: Check = {
   },
 }
 
+interface DomainEntry {
+  name: string
+  verified: boolean
+  misconfigured?: boolean
+  checked: boolean
+  configuredBy?: string
+  recommendedIPv4?: string
+  recommendedCNAME?: string
+}
+
+function nameList(names: string[]): string {
+  const shown = names.slice(0, MAX_DOMAIN_NAMES_IN_MESSAGE).join(', ')
+  return names.length > MAX_DOMAIN_NAMES_IN_MESSAGE ? `${shown}, …` : shown
+}
+
+const domainsCheck: Check = {
+  id: 'domains',
+  title: 'Domaines du projet',
+  async run(ctx) {
+    const id = 'domains'
+    const projectId = validProjectId(ctx)
+    if (!projectId) return result(id, 'unknown', 'Configuration invalide.')
+
+    const list = await vercelGet(
+      id,
+      ctx,
+      `/v9/projects/${encodeURIComponent(projectId)}/domains`,
+      { limit: String(DOMAINS_PAGE_LIMIT) },
+      domainsSchema,
+    )
+    if (!list.ok) return list.result
+    const partial = list.data.pagination?.next !== null && list.data.pagination?.next !== undefined
+
+    const verifiedByName = new Map<string, boolean>()
+    let invalid = 0
+    for (const domain of list.data.domains) {
+      if (domain.redirect || domain.gitBranch || domain.customEnvironmentId) continue
+      if (domain.name.startsWith('*.')) continue
+      if (!HOSTNAME_RE.test(domain.name)) {
+        invalid += 1
+        continue
+      }
+      verifiedByName.set(domain.name, domain.verified !== false)
+    }
+
+    const names = [...verifiedByName.keys()].sort()
+    if (names.length === 0) {
+      const details: Record<string, unknown> = { domains: [], total: 0 }
+      if (partial) details.partial = true
+      if (invalid > 0) details.invalid = invalid
+      return result(id, 'ok', 'Aucun domaine de production personnalisé.', details)
+    }
+
+    const entries: DomainEntry[] = []
+    let refused = 0
+    for (const [index, name] of names.entries()) {
+      const verified = verifiedByName.get(name) === true
+      if (index >= MAX_DOMAIN_CONFIG_CALLS) {
+        entries.push({ name, verified, checked: false })
+        continue
+      }
+      if (ctx.signal?.aborted) return result(id, 'unknown', MSG_UNEXPECTED)
+
+      const config = await vercelGet(
+        id,
+        ctx,
+        `/v6/domains/${encodeURIComponent(name)}/config`,
+        {},
+        domainConfigSchema,
+      )
+      if (!config.ok) {
+        const httpStatus = config.result.details?.httpStatus
+        if (httpStatus === 403 || httpStatus === 404) {
+          entries.push({ name, verified, checked: false })
+          refused += 1
+          continue
+        }
+        return config.result
+      }
+
+      const entry: DomainEntry = {
+        name,
+        verified,
+        misconfigured: config.data.misconfigured,
+        checked: true,
+      }
+      if (config.data.misconfigured) {
+        const by = config.data.configuredBy
+        if (by && CONFIGURED_BY_RE.test(by)) entry.configuredBy = by
+        const ip = config.data.recommendedIPv4?.[0]?.value[0]
+        if (ip && IPV4_RE.test(ip)) entry.recommendedIPv4 = ip
+        const cname = config.data.recommendedCNAME?.[0]?.value.replace(/\.$/, '').toLowerCase()
+        if (cname && HOSTNAME_RE.test(cname)) entry.recommendedCNAME = cname
+      }
+      entries.push(entry)
+    }
+
+    const checked = entries.filter((e) => e.checked)
+    const detailEntries = entries.slice(0, MAX_DOMAIN_DETAILS)
+    const details: Record<string, unknown> = { domains: detailEntries, total: names.length }
+    if (partial) details.partial = true
+    if (invalid > 0) details.invalid = invalid
+
+    if (checked.length === 0) {
+      return result(
+        id,
+        'unknown',
+        refused > 0 ? 'Configuration des domaines non vérifiable avec ce token.' : MSG_UNEXPECTED,
+        details,
+      )
+    }
+
+    const bad = checked.filter((e) => e.misconfigured).map((e) => e.name)
+    const unverified = entries.filter((e) => !e.verified).map((e) => e.name)
+    const unchecked = entries.length - checked.length
+    const suffix = partial ? ' (résultat partiel)' : ''
+
+    const parts: string[] = []
+    if (bad.length > 0) {
+      parts.push(
+        bad.length === 1
+          ? `${bad[0]} est mal configuré (DNS ou certificat).`
+          : `${bad.length} domaines mal configurés (DNS ou certificat) : ${nameList(bad)}.`,
+      )
+    }
+    if (unverified.length > 0) {
+      parts.push(
+        unverified.length === 1
+          ? `Domaine non vérifié : ${unverified[0]}.`
+          : `${unverified.length} domaines non vérifiés : ${nameList(unverified)}.`,
+      )
+    }
+    if (parts.length === 0) {
+      parts.push(checked.length === 1 ? '1 domaine OK.' : `${checked.length} domaines OK.`)
+    }
+    if (unchecked > 0) {
+      parts.push(
+        unchecked === 1 ? '1 domaine non vérifiable.' : `${unchecked} domaines non vérifiables.`,
+      )
+    }
+
+    const status = bad.length > 0 ? 'error' : unverified.length > 0 ? 'warning' : 'ok'
+    return result(id, status, parts.join(' ') + suffix, details)
+  },
+}
+
+function createProductionFailuresCheck(): Check {
+  const id = 'production-failures'
+  return {
+    id,
+    title: 'Échecs de production en série',
+    async run(ctx) {
+      const projectId = validProjectId(ctx)
+      if (!projectId) return result(id, 'unknown', 'Configuration invalide.')
+
+      const res = await vercelGet(
+        id,
+        ctx,
+        '/v7/deployments',
+        { projectId, target: 'production', limit: String(FAILURES_WINDOW) },
+        deploymentsSchema,
+      )
+      if (!res.ok) return res.result
+
+      let failures = 0
+      let lastReady: z.infer<typeof deploymentsSchema>['deployments'][number] | undefined
+      for (const deployment of res.data.deployments) {
+        const state = deployment.readyState ?? deployment.state
+        if (state === 'READY') {
+          lastReady = deployment
+          break
+        }
+        if (state === 'ERROR') failures += 1
+        // Any other state (in progress, canceled, ...) neither extends nor breaks the streak.
+      }
+
+      const details: Record<string, unknown> = { consecutiveFailures: failures }
+      if (lastReady) {
+        const created = lastReady.created
+        if (typeof created === 'number' && Number.isFinite(created)) {
+          const date = new Date(created)
+          if (!Number.isNaN(date.getTime())) details.lastReadyAt = date.toISOString()
+        }
+        if (lastReady.uid && DEPLOYMENT_ID_RE.test(lastReady.uid)) {
+          details.lastReadyId = lastReady.uid
+        }
+      }
+
+      if (failures === 0) return result(id, 'ok', "Pas d'échec récent en production.", details)
+      if (failures < 3) {
+        return result(
+          id,
+          'warning',
+          `${failures} déploiement(s) de production en échec depuis le dernier réussi.`,
+          details,
+        )
+      }
+      const atLeast = !lastReady && res.data.deployments.length >= FAILURES_WINDOW
+      const count = atLeast ? `Au moins ${failures}` : String(failures)
+      return result(
+        id,
+        'error',
+        `${count} déploiements de production en échec d'affilée : la production tourne sur une ancienne version.`,
+        details,
+      )
+    },
+  }
+}
+
 export interface VercelIntegrationOptions {
   now?: () => number
 }
@@ -311,7 +555,12 @@ export function createVercelIntegration({ now = () => Date.now() }: VercelIntegr
         help: 'Vercel → Team Settings → General → Team ID (commence par team_). Inutile si le token est déjà limité à cette équipe.',
       },
     ],
-    checks: [createProductionDeploymentCheck(now), envPreviewOnlyCheck],
+    checks: [
+      createProductionDeploymentCheck(now),
+      envPreviewOnlyCheck,
+      domainsCheck,
+      createProductionFailuresCheck(),
+    ],
   })
 }
 

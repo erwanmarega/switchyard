@@ -20,6 +20,8 @@ const integration = createVercelIntegration({ now: () => NOW })
 const checkOf = (id: string): Check => integration.checks.find((c) => c.id === id)!
 const deployCheck = checkOf('production-deployment')
 const envCheck = checkOf('env-preview-only')
+const domainsCheck = checkOf('domains')
+const failuresCheck = checkOf('production-failures')
 
 interface Call {
   url: string
@@ -145,6 +147,8 @@ describe('vercel: request shape', () => {
     expect(vercelIntegration.checks.map((c) => c.id)).toEqual([
       'production-deployment',
       'env-preview-only',
+      'domains',
+      'production-failures',
     ])
   })
 })
@@ -276,6 +280,8 @@ describe('vercel: production-deployment', () => {
 describe.each([
   ['production-deployment', deployCheck, deployments(deployment())],
   ['env-preview-only', envCheck, { envs: [] }],
+  ['domains', domainsCheck, { domains: [] }],
+  ['production-failures', failuresCheck, deployments(deployment())],
 ])('vercel: HTTP mapping for %s', (_name, check, okBody) => {
   const go = async (responder: Responder | Response | unknown) => {
     const h = harness(responder)
@@ -363,6 +369,8 @@ describe.each([
 describe.each([
   ['production-deployment', deployCheck],
   ['env-preview-only', envCheck],
+  ['domains', domainsCheck],
+  ['production-failures', failuresCheck],
 ])('vercel: configuration for %s', (_name, check) => {
   const bad = async (creds: Record<string, string | undefined>) => {
     const h = harness({}, creds)
@@ -551,10 +559,367 @@ describe('vercel: env-preview-only', () => {
   })
 })
 
+describe('vercel: domains', () => {
+  const dom = (name: string, over: Record<string, unknown> = {}) => ({
+    name,
+    apexName: 'exemple.fr',
+    verified: true,
+    redirect: null,
+    gitBranch: null,
+    customEnvironmentId: null,
+    projectId: 'prj_1',
+    ...over,
+  })
+  const list = (domains: unknown[], next: number | null = null) => ({
+    domains,
+    pagination: { count: domains.length, next, prev: null },
+  })
+  const cfg = (over: Record<string, unknown> = {}) => ({
+    misconfigured: false,
+    configuredBy: 'CNAME',
+    acceptedChallenges: ['http-01'],
+    recommendedIPv4: [],
+    recommendedCNAME: [],
+    ...over,
+  })
+  // Routes the list call and per-domain config calls.
+  const router =
+    (
+      domains: unknown[],
+      configs: Record<string, Response | Record<string, unknown>> = {},
+      next: number | null = null,
+    ): Responder =>
+    (url) => {
+      if (url.includes('/v9/projects/')) return json(list(domains, next))
+      const name = decodeURIComponent(new URL(url).pathname.split('/')[3]!)
+      const c = configs[name]
+      if (c instanceof Response) return c
+      return json(c ?? cfg())
+    }
+  const go = async (responder: Responder, creds?: Record<string, string>) => {
+    const h = harness(responder, creds)
+    const res = await domainsCheck.run(h.ctx)
+    expectNoLeak(res, h.logs)
+    return { res, h }
+  }
+
+  it('calls the exact list and config URLs', async () => {
+    const { h } = await go(router([dom('app.exemple.fr')]), {
+      token: TOKEN,
+      projectId: 'my-app',
+      teamId: 'team_1',
+    })
+    expect(h.calls.map((c) => c.url)).toEqual([
+      `${API}/v9/projects/my-app/domains?limit=100&teamId=team_1`,
+      `${API}/v6/domains/app.exemple.fr/config?teamId=team_1`,
+    ])
+    for (const c of h.calls) {
+      expect((c.init!.headers as Record<string, string>).authorization).toBe(`Bearer ${TOKEN}`)
+      expect(c.init!.signal).toBe(h.ctx.signal)
+    }
+  })
+
+  it('omits teamId when unset', async () => {
+    const { h } = await go(router([dom('a.fr')]))
+    expect(h.calls.map((c) => c.url)).toEqual([
+      `${API}/v9/projects/my-app/domains?limit=100`,
+      `${API}/v6/domains/a.fr/config?`,
+    ])
+  })
+
+  it('all healthy domains are ok', async () => {
+    const { res } = await go(router([dom('b.fr'), dom('a.fr')]))
+    expect(res.status).toBe('ok')
+    expect(res.checkId).toBe('domains')
+    expect(res.message).toBe('2 domaines OK.')
+    expect(res.details).toEqual({
+      domains: [
+        { name: 'a.fr', verified: true, misconfigured: false, checked: true },
+        { name: 'b.fr', verified: true, misconfigured: false, checked: true },
+      ],
+      total: 2,
+    })
+  })
+
+  it('no production domain is ok without config calls', async () => {
+    const { res, h } = await go(router([]))
+    expect(res.status).toBe('ok')
+    expect(res.message).toBe('Aucun domaine de production personnalisé.')
+    expect(h.calls).toHaveLength(1)
+  })
+
+  it('ignores redirects, preview-only, wildcard and invalid names', async () => {
+    const { res, h } = await go(
+      router([
+        dom('keep.fr'),
+        dom('redir.fr', { redirect: 'keep.fr' }),
+        dom('branch.fr', { gitBranch: 'dev' }),
+        dom('env.fr', { customEnvironmentId: 'env_1' }),
+        dom('*.wild.fr'),
+        dom('Upper.fr'),
+        dom('../evil'),
+        dom('a b.fr'),
+      ]),
+    )
+    expect(h.calls).toHaveLength(2)
+    expect(h.calls[1]!.url).toContain('/v6/domains/keep.fr/config')
+    expect(res.details).toMatchObject({ total: 1, invalid: 3 })
+    expect(dump(res)).not.toContain('evil')
+  })
+
+  it('only redirect/preview domains means no production domain', async () => {
+    const { res } = await go(router([dom('r.fr', { redirect: 'x.fr' })]))
+    expect(res.message).toBe('Aucun domaine de production personnalisé.')
+  })
+
+  it('verified=false is a warning', async () => {
+    const { res } = await go(router([dom('a.fr', { verified: false }), dom('b.fr')]))
+    expect(res.status).toBe('warning')
+    expect(res.message).toContain('Domaine non vérifié : a.fr')
+  })
+
+  it('misconfigured is an error with sanitized hints', async () => {
+    const { res } = await go(
+      router([dom('a.fr'), dom('b.fr')], {
+        'b.fr': cfg({
+          misconfigured: true,
+          configuredBy: 'A',
+          recommendedIPv4: [{ rank: 1, value: ['76.76.21.21'] }],
+          recommendedCNAME: [{ rank: 1, value: 'cname.vercel-dns.com.' }],
+        }),
+      }),
+    )
+    expect(res.status).toBe('error')
+    expect(res.message).toContain('b.fr est mal configuré (DNS ou certificat).')
+    const entry = (res.details as { domains: Record<string, unknown>[] }).domains[1]
+    expect(entry).toEqual({
+      name: 'b.fr',
+      verified: true,
+      misconfigured: true,
+      checked: true,
+      configuredBy: 'A',
+      recommendedIPv4: '76.76.21.21',
+      recommendedCNAME: 'cname.vercel-dns.com',
+    })
+  })
+
+  it('drops malformed hints', async () => {
+    const { res } = await go(
+      router([dom('a.fr')], {
+        'a.fr': cfg({
+          misconfigured: true,
+          configuredBy: '<script>',
+          recommendedIPv4: [{ value: ['999.1.1.1'] }],
+          recommendedCNAME: [{ value: 'evil host!' }],
+        }),
+      }),
+    )
+    expect(res.details).toEqual({
+      domains: [{ name: 'a.fr', verified: true, misconfigured: true, checked: true }],
+      total: 1,
+    })
+  })
+
+  it('the worst status wins (error over warning)', async () => {
+    const { res } = await go(
+      router([dom('a.fr', { verified: false }), dom('b.fr')], {
+        'b.fr': cfg({ misconfigured: true }),
+      }),
+    )
+    expect(res.status).toBe('error')
+    expect(res.message).toContain('b.fr est mal configuré')
+    expect(res.message).toContain('Domaine non vérifié : a.fr')
+  })
+
+  it('lists at most 5 names in the message', async () => {
+    const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((n) => `${n}.fr`)
+    const configs = Object.fromEntries(names.map((n) => [n, cfg({ misconfigured: true })]))
+    const { res } = await go(
+      router(
+        names.map((n) => dom(n)),
+        configs,
+      ),
+    )
+    expect(res.message).toBe(
+      '7 domaines mal configurés (DNS ou certificat) : a.fr, b.fr, c.fr, d.fr, e.fr, ….',
+    )
+  })
+
+  it.each([403, 404])('%i on one config call leaves that domain unchecked', async (status) => {
+    const { res } = await go(router([dom('a.fr'), dom('b.fr')], { 'a.fr': json({}, status) }))
+    expect(res.status).toBe('ok')
+    expect(res.message).toBe('1 domaine OK. 1 domaine non vérifiable.')
+    expect(res.details).toMatchObject({
+      domains: [
+        { name: 'a.fr', checked: false },
+        { name: 'b.fr', checked: true },
+      ],
+    })
+  })
+
+  it('is unknown when every config call is refused', async () => {
+    const { res } = await go(
+      router([dom('a.fr'), dom('b.fr')], { 'a.fr': json({}, 403), 'b.fr': json({}, 404) }),
+    )
+    expect(res.status).toBe('unknown')
+  })
+
+  it('a 401 or 429 on a config call fails the whole check', async () => {
+    expect((await go(router([dom('a.fr')], { 'a.fr': json({}, 401) }))).res.status).toBe('error')
+    expect((await go(router([dom('a.fr')], { 'a.fr': json({}, 429) }))).res.status).toBe('unknown')
+  })
+
+  it('makes at most 10 config calls, alphabetically', async () => {
+    const names = Array.from({ length: 12 }, (_, i) => `d${String(i).padStart(2, '0')}.fr`)
+    const { res, h } = await go(router([...names].reverse().map((n) => dom(n))))
+    expect(h.calls).toHaveLength(11)
+    expect(h.calls[1]!.url).toContain('d00.fr')
+    expect(h.calls[10]!.url).toContain('d09.fr')
+    expect(res.status).toBe('ok')
+    expect(res.message).toBe('10 domaines OK. 2 domaines non vérifiables.')
+    expect(res.details).toMatchObject({ total: 12 })
+  })
+
+  it('caps details to 20 entries and stays under 8 KB', async () => {
+    const names = Array.from(
+      { length: 30 },
+      (_, i) => `${'x'.repeat(50)}${String(i).padStart(2, '0')}.example.com`,
+    )
+    const { res } = await go(router(names.map((n) => dom(n))))
+    const details = res.details as { domains: unknown[]; total: number }
+    expect(details.domains).toHaveLength(20)
+    expect(details.total).toBe(30)
+    expect(JSON.stringify(res.details).length).toBeLessThan(8 * 1024)
+  })
+
+  it('pagination.next marks the result partial', async () => {
+    const { res } = await go(router([dom('a.fr')], {}, 1700000000000))
+    expect(res.details).toMatchObject({ partial: true })
+    expect(res.message).toContain('partiel')
+  })
+
+  it.each([
+    [401, 'error'],
+    [403, 'error'],
+    [404, 'error'],
+    [429, 'unknown'],
+  ])('list %i maps to %s without config calls', async (status, expected) => {
+    const { res, h } = await go(() => json({}, status))
+    expect(res.status).toBe(expected)
+    expect(res.details).toEqual({ httpStatus: status })
+    expect(h.calls).toHaveLength(1)
+  })
+
+  it('stops with unknown when the signal is aborted before a config call', async () => {
+    const h = harness((url: string): Response => {
+      if (url.includes('/v9/projects/')) {
+        h.controller.abort()
+        return json(list([dom('a.fr')]))
+      }
+      return json(cfg())
+    })
+    const res = await domainsCheck.run(h.ctx)
+    expect(res.status).toBe('unknown')
+    expect(h.calls).toHaveLength(1)
+  })
+
+  it('strips unknown fields such as verification values', async () => {
+    const { res } = await go(
+      router([dom('a.fr', { verification: [{ type: 'TXT', value: 'LEAKY_TXT' }] })], {
+        'a.fr': cfg({ secretField: 'LEAKY_CFG' }),
+      }),
+    )
+    expect(dump(res)).not.toContain('LEAKY')
+  })
+})
+
+describe('vercel: production-failures', () => {
+  const go = async (...items: Record<string, unknown>[]) => {
+    const h = harness(deployments(...items))
+    const res = await failuresCheck.run(h.ctx)
+    expectNoLeak(res, h.logs)
+    return { res, h }
+  }
+  const err = (n: number) => deployment({ uid: `dpl_err${n}`, readyState: 'ERROR' })
+  const ok = (over: Record<string, unknown> = {}) => deployment({ uid: 'dpl_good', ...over })
+
+  it('calls the exact URL', async () => {
+    const h = harness(deployments(ok()), { token: TOKEN, projectId: 'p', teamId: 'team_1' })
+    await failuresCheck.run(h.ctx)
+    expect(h.calls[0]!.url).toBe(
+      `${API}/v7/deployments?projectId=p&target=production&limit=10&teamId=team_1`,
+    )
+  })
+
+  it('0 failures is ok', async () => {
+    const { res } = await go(ok(), err(1))
+    expect(res.status).toBe('ok')
+    expect(res.message).toBe("Pas d'échec récent en production.")
+    expect(res.details).toEqual({
+      consecutiveFailures: 0,
+      lastReadyAt: new Date(NOW - 5 * MIN).toISOString(),
+      lastReadyId: 'dpl_good',
+    })
+  })
+
+  it.each([1, 2])('%i failure(s) is a warning', async (k) => {
+    const { res } = await go(...Array.from({ length: k }, (_, i) => err(i)), ok())
+    expect(res.status).toBe('warning')
+    expect(res.message).toBe(`${k} déploiement(s) de production en échec depuis le dernier réussi.`)
+    expect(res.details).toMatchObject({ consecutiveFailures: k, lastReadyId: 'dpl_good' })
+  })
+
+  it('3 failures is an error', async () => {
+    const { res } = await go(err(1), err(2), err(3), ok())
+    expect(res.status).toBe('error')
+    expect(res.message).toBe(
+      "3 déploiements de production en échec d'affilée : la production tourne sur une ancienne version.",
+    )
+  })
+
+  it('10 ERROR deployments reports at least 10', async () => {
+    const { res } = await go(...Array.from({ length: 10 }, (_, i) => err(i)))
+    expect(res.status).toBe('error')
+    expect(res.message).toContain('Au moins 10 déploiements')
+    expect(res.details).toEqual({ consecutiveFailures: 10 })
+  })
+
+  it('skips in-progress deployments at the head', async () => {
+    const { res } = await go(
+      deployment({ readyState: 'BUILDING' }),
+      deployment({ readyState: 'QUEUED' }),
+      err(1),
+      ok(),
+    )
+    expect(res.status).toBe('warning')
+    expect(res.details).toMatchObject({ consecutiveFailures: 1 })
+  })
+
+  it('skips CANCELED deployments without breaking the streak', async () => {
+    const { res } = await go(err(1), deployment({ readyState: 'CANCELED' }), err(2), err(3), ok())
+    expect(res.status).toBe('error')
+    expect(res.details).toMatchObject({ consecutiveFailures: 3 })
+  })
+
+  it('an empty list is ok', async () => {
+    const { res } = await go()
+    expect(res.status).toBe('ok')
+    expect(res.details).toEqual({ consecutiveFailures: 0 })
+  })
+
+  it('sanitizes the last ready id and never exposes urls', async () => {
+    const { res } = await go(err(1), ok({ uid: 'dpl_bad id!' }))
+    expect(res.details).not.toHaveProperty('lastReadyId')
+    expect(dump(res)).not.toContain('secret-preview-url')
+  })
+})
+
 describe('vercel: token never leaks', () => {
   it.each([
     ['production-deployment', deployCheck],
     ['env-preview-only', envCheck],
+    ['domains', domainsCheck],
+    ['production-failures', failuresCheck],
   ])('%s: error paths with a body echoing the token', async (_n, check) => {
     for (const status of [200, 401, 404, 429, 500]) {
       const h = harness(
@@ -615,17 +980,21 @@ describe('vercel: through runConnectionChecks', () => {
   const route: Responder = (url) =>
     url.includes('/v7/deployments')
       ? json(deployments(deployment({ created: Date.now() })))
-      : json({ envs: [{ key: 'ONLY_PREVIEW', value: PLAINTEXT, target: ['preview'] }] })
+      : url.includes('/domains')
+        ? json({ domains: [] })
+        : json({ envs: [{ key: 'ONLY_PREVIEW', value: PLAINTEXT, target: ['preview'] }] })
 
-  it('runs both checks and returns their results', async () => {
+  it('runs all checks and returns their results', async () => {
     const { outcome, calls, logs } = runner(route)
     const { results, pending } = await outcome
     await pending
     expect(results.map((r) => [r.checkId, r.status])).toEqual([
       ['production-deployment', 'ok'],
       ['env-preview-only', 'warning'],
+      ['domains', 'ok'],
+      ['production-failures', 'ok'],
     ])
-    expect(calls.map((c) => new URL(c.url).hostname)).toEqual(['api.vercel.com', 'api.vercel.com'])
+    expect(calls.map((c) => new URL(c.url).hostname)).toEqual(Array(4).fill('api.vercel.com'))
     expect(JSON.stringify([results, logs])).not.toContain(TOKEN)
     expect(JSON.stringify([results, logs])).not.toContain(PLAINTEXT)
   })
@@ -702,14 +1071,14 @@ describe('vercel: through runConnectionChecks', () => {
       throw new TypeError('redirect mode is set to error')
     })
     const { results } = await outcome
-    expect(results.map((r) => r.status)).toEqual(['unknown', 'unknown'])
+    expect(results.map((r) => r.status)).toEqual(['unknown', 'unknown', 'unknown', 'unknown'])
   })
 
   it('runs with a minimal valid stored config (token and projectId only)', async () => {
     const { outcome, calls } = runner(route, { token: TOKEN, projectId: 'p' })
     const { results } = await outcome
     expect(results.every((r) => r.status === 'ok' || r.status === 'warning')).toBe(true)
-    expect(calls).toHaveLength(2)
+    expect(calls).toHaveLength(4)
   })
 })
 

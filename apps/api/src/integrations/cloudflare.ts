@@ -16,6 +16,9 @@ const HOSTNAME_RE = new RegExp(`^(?:${HOSTNAME_PATTERN})$`)
 const TARGET_RE = new RegExp(`^(?:${TARGET_PATTERN})$`)
 const LABEL_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/
 const STATUS_RE = /^[a-z_]{1,40}$/
+const SETTING_VALUE_RE = /^[a-z_]{1,32}$/
+const TLS_VERSION_RE = /^1\.[0-3]$/
+const SETTINGS_PERMISSION = 'Zone Settings Read'
 
 const MSG_UNEXPECTED = 'Cloudflare injoignable ou réponse inattendue.'
 const MSG_INVALID_CONFIG = 'Configuration invalide.'
@@ -52,6 +55,11 @@ const dnsSchema = z.array(
   }),
 )
 
+const settingSchema = z.object({
+  value: z.unknown().optional(),
+  time_remaining: z.number().optional().catch(undefined),
+})
+
 type Envelope = z.infer<typeof envelopeSchema>
 type ZoneData = z.infer<typeof zoneSchema>
 type ClientResult<T> = { ok: true; data: T } | { ok: false; result: CheckResult }
@@ -85,11 +93,30 @@ function normalizeTarget(value: string): string {
   return (value.endsWith('.') ? value.slice(0, -1) : value).toLowerCase()
 }
 
+/** 403 is a missing permission; 400/401 only count when the envelope carries an error code. */
+async function looksLikePermissionError(
+  ctx: IntegrationContext,
+  response: Response,
+): Promise<boolean> {
+  if (response.status === 403) return true
+  try {
+    const parsed = envelopeSchema.safeParse(await ctx.readJson(response, MAX_RESPONSE_BYTES))
+    return (
+      parsed.success &&
+      !parsed.data.success &&
+      (parsed.data.errors ?? []).some((e) => typeof e.code === 'number')
+    )
+  } catch {
+    return false
+  }
+}
+
 async function cloudflareGet(
   checkId: string,
   ctx: IntegrationContext,
   path: string,
   query: Record<string, string>,
+  opts: { missingPermission?: string } = {},
 ): Promise<ClientResult<Envelope>> {
   const fail = (
     status: CheckResult['status'],
@@ -133,6 +160,17 @@ async function cloudflareGet(
   const isAuth = httpStatus === 400 || httpStatus === 401 || httpStatus === 403
   if (isAuth || httpStatus === 404) {
     ctx.logger.warn('Cloudflare API refused the request', { httpStatus })
+    if (isAuth && opts.missingPermission && (await looksLikePermissionError(ctx, response))) {
+      return {
+        ok: false,
+        result: result(
+          checkId,
+          'warning',
+          `Permission manquante : ajoute « ${opts.missingPermission} » au token pour activer cette vérification.`,
+          { missingPermission: opts.missingPermission },
+        ),
+      }
+    }
     return isAuth
       ? fail('error', 'Token Cloudflare invalide ou sans permission sur cette zone.', httpStatus)
       : fail('error', 'Zone Cloudflare introuvable.', httpStatus)
@@ -234,6 +272,138 @@ function createZoneStatusCheck(): Check {
         )
       }
       return result(id, 'ok', 'La zone Cloudflare est active.', details)
+    },
+  }
+}
+
+interface ZoneSetting {
+  value: string | undefined
+  timeRemaining: number | undefined
+}
+
+async function getSetting(
+  checkId: string,
+  ctx: IntegrationContext,
+  zoneId: string,
+  setting: string,
+): Promise<ClientResult<ZoneSetting>> {
+  const res = await cloudflareGet(
+    checkId,
+    ctx,
+    `/zones/${encodeURIComponent(zoneId)}/settings/${setting}`,
+    {},
+    { missingPermission: SETTINGS_PERMISSION },
+  )
+  if (!res.ok) return res
+  const parsed = settingSchema.safeParse(res.data.result)
+  if (!parsed.success) return { ok: false, result: result(checkId, 'unknown', MSG_UNEXPECTED) }
+  const { value, time_remaining: timeRemaining } = parsed.data
+  return { ok: true, data: { value: typeof value === 'string' ? value : undefined, timeRemaining } }
+}
+
+const STATUS_RANK: Record<CheckResult['status'], number> = {
+  ok: 0,
+  unknown: 0,
+  warning: 1,
+  error: 2,
+}
+
+function createSslModeCheck(): Check {
+  const id = 'ssl-mode'
+  return {
+    id,
+    title: 'Chiffrement SSL/TLS',
+    async run(ctx) {
+      const zoneId = validZoneId(ctx)
+      if (!zoneId) return result(id, 'unknown', MSG_INVALID_CONFIG)
+
+      const sslRes = await getSetting(id, ctx, zoneId, 'ssl')
+      if (!sslRes.ok) return sslRes.result
+      const tlsRes = await getSetting(id, ctx, zoneId, 'min_tls_version')
+      if (!tlsRes.ok) return tlsRes.result
+
+      const ssl = sslRes.data.value
+      const tls = tlsRes.data.value
+      const details: Record<string, unknown> = {}
+      if (ssl !== undefined && SETTING_VALUE_RE.test(ssl)) details.ssl = ssl
+      if (tls !== undefined && TLS_VERSION_RE.test(tls)) details.minTlsVersion = tls
+
+      let status: CheckResult['status']
+      let message: string
+      if (ssl === 'off') {
+        status = 'error'
+        message = "Le SSL est désactivé : le site n'est pas servi en HTTPS par Cloudflare."
+      } else if (ssl === 'flexible') {
+        status = 'warning'
+        message =
+          'Mode SSL Flexible : le trafic entre Cloudflare et ton serveur passe en clair. Passe en Full (strict).'
+      } else if (ssl === 'full') {
+        status = 'ok'
+        message =
+          "Mode SSL Full (le certificat du serveur n'est pas validé : Full (strict) est recommandé)."
+      } else if (ssl === 'strict') {
+        status = 'ok'
+        message = 'Mode SSL Full (strict).'
+      } else {
+        status = 'warning'
+        message = 'Mode SSL : valeur inattendue.'
+      }
+
+      if (tls === '1.0' || tls === '1.1') {
+        if (STATUS_RANK[status] < STATUS_RANK.warning) status = 'warning'
+        message += ' TLS 1.0/1.1 encore accepté : passe la version minimale à 1.2.'
+      }
+      return result(id, status, message, details)
+    },
+  }
+}
+
+function createZoneSettingsCheck(): Check {
+  const id = 'zone-settings'
+  return {
+    id,
+    title: 'Réglages oubliés',
+    async run(ctx) {
+      const zoneId = validZoneId(ctx)
+      if (!zoneId) return result(id, 'unknown', MSG_INVALID_CONFIG)
+
+      const dev = await getSetting(id, ctx, zoneId, 'development_mode')
+      if (!dev.ok) return dev.result
+      const sec = await getSetting(id, ctx, zoneId, 'security_level')
+      if (!sec.ok) return sec.result
+      const https = await getSetting(id, ctx, zoneId, 'always_use_https')
+      if (!https.ok) return https.result
+
+      const details: Record<string, unknown> = {}
+      const keep = (key: string, value: string | undefined) => {
+        if (value !== undefined && SETTING_VALUE_RE.test(value)) details[key] = value
+      }
+      keep('developmentMode', dev.data.value)
+      keep('securityLevel', sec.data.value)
+      keep('alwaysUseHttps', https.data.value)
+
+      const warnings: string[] = []
+      if (dev.data.value === 'on') {
+        const left = dev.data.timeRemaining
+        warnings.push(
+          typeof left === 'number' && Number.isFinite(left) && left > 0
+            ? `Le Development Mode est actif (cache désactivé) : il reste ${Math.ceil(left / 60)} min.`
+            : 'Le Development Mode est actif (cache désactivé).',
+        )
+      }
+      if (sec.data.value === 'under_attack') {
+        warnings.push(
+          'Le mode Under Attack est actif : les visiteurs voient une page de vérification.',
+        )
+      } else if (sec.data.value === 'off' || sec.data.value === 'essentially_off') {
+        warnings.push('Le niveau de sécurité est désactivé.')
+      }
+      if (https.data.value === 'off') {
+        warnings.push('Always Use HTTPS est désactivé : les visiteurs peuvent rester en HTTP.')
+      }
+
+      if (warnings.length === 0) return result(id, 'ok', 'Aucun réglage oublié.', details)
+      return result(id, 'warning', warnings.join(' '), details)
     },
   }
 }
@@ -410,7 +580,7 @@ export function createCloudflareIntegration({
         key: 'token',
         label: 'Token API Cloudflare',
         secret: true,
-        help: "Cloudflare → My Profile → API Tokens → Create Token → Start from scratch → Start with a Zone policy. Choisis ta zone et ajoute les permissions Zone Read, DNS Read et SSL and Certificates Read. Copie-le tout de suite : il ne s'affiche qu'une fois.",
+        help: "Cloudflare → My Profile → API Tokens → Create Token → Start from scratch → Start with a Zone policy. Choisis ta zone et ajoute les permissions Zone Read, DNS Read, SSL and Certificates Read et Zone Settings Read. Copie-le tout de suite : il ne s'affiche qu'une fois.",
         helpUrl: 'https://dash.cloudflare.com/profile/api-tokens',
       },
       {
@@ -437,7 +607,13 @@ export function createCloudflareIntegration({
         help: "Cloudflare → ton domaine → DNS → Records → colonne Content de l'enregistrement A, AAAA ou CNAME de ce nom. Laisse vide pour vérifier seulement que l'enregistrement existe.",
       },
     ],
-    checks: [createZoneStatusCheck(), createSslCheck(now), createDnsCheck()],
+    checks: [
+      createZoneStatusCheck(),
+      createSslCheck(now),
+      createDnsCheck(),
+      createSslModeCheck(),
+      createZoneSettingsCheck(),
+    ],
   })
 }
 

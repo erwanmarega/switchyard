@@ -26,6 +26,11 @@ const checkOf = (id: string): Check => integration.checks.find((c) => c.id === i
 const zoneCheck = checkOf('zone-status')
 const sslCheck = checkOf('ssl-certificate')
 const dnsCheck = checkOf('dns-record')
+const sslModeCheck = checkOf('ssl-mode')
+const settingsCheck = checkOf('zone-settings')
+const settingUrl = (id: string) => `${ZONE_URL}/settings/${id}`
+const MISSING_PERMISSION =
+  'Permission manquante : ajoute « Zone Settings Read » au token pour activer cette vérification.'
 
 interface Call {
   url: string
@@ -156,6 +161,8 @@ describe('cloudflare: request shape and declaration', () => {
       'zone-status',
       'ssl-certificate',
       'dns-record',
+      'ssl-mode',
+      'zone-settings',
     ])
   })
 
@@ -166,6 +173,8 @@ describe('cloudflare: request shape and declaration', () => {
     expect(byKey.zoneId).toMatchObject({ secret: false, pattern: '[a-f0-9]{32}' })
     expect(byKey.hostname).toMatchObject({ secret: false, optional: true })
     expect(byKey.expectedTarget).toMatchObject({ secret: false, optional: true })
+    expect(byKey.token!.help).toContain('Zone Settings Read')
+    expect(byKey.token!.help!.length).toBeLessThanOrEqual(400)
     for (const f of cloudflareIntegration.credentialsSchema) {
       if (f.pattern) expect(f.pattern.length).toBeLessThanOrEqual(200)
     }
@@ -592,6 +601,307 @@ describe('cloudflare: dns-record configuration', () => {
   })
 })
 
+const settingBody = (value: unknown, extra: Record<string, unknown> = {}) =>
+  ok({ id: 'x', value, editable: true, modified_on: null, ...extra })
+
+function settingsResponder(values: Record<string, unknown>, extra: Record<string, unknown> = {}) {
+  return (url: string) => {
+    const id = url.split('/settings/')[1]!
+    return json(settingBody(values[id], extra[id] as Record<string, unknown> | undefined))
+  }
+}
+
+describe('cloudflare: ssl-mode', () => {
+  const go = async (ssl: unknown, tls: unknown = '1.2') => {
+    const h = harness(settingsResponder({ ssl, min_tls_version: tls }))
+    const res = await sslModeCheck.run(h.ctx)
+    expectNoLeak(res, h.logs)
+    return { res, h }
+  }
+
+  it('calls the exact settings URLs sequentially with the bearer token', async () => {
+    const { h } = await go('strict')
+    expect(h.calls.map((c) => c.url)).toEqual([settingUrl('ssl'), settingUrl('min_tls_version')])
+    for (const c of h.calls) {
+      expect((c.init!.headers as Record<string, string>).authorization).toBe(`Bearer ${TOKEN}`)
+      expect(c.init!.signal).toBe(h.ctx.signal)
+    }
+  })
+
+  it('off is an error', async () => {
+    const { res } = await go('off')
+    expect(res.status).toBe('error')
+    expect(res.message).toBe(
+      "Le SSL est désactivé : le site n'est pas servi en HTTPS par Cloudflare.",
+    )
+    expect(res.details).toEqual({ ssl: 'off', minTlsVersion: '1.2' })
+  })
+
+  it('flexible is a warning', async () => {
+    const { res } = await go('flexible')
+    expect(res.status).toBe('warning')
+    expect(res.message).toBe(
+      'Mode SSL Flexible : le trafic entre Cloudflare et ton serveur passe en clair. Passe en Full (strict).',
+    )
+  })
+
+  it('full is ok with a recommendation', async () => {
+    const { res } = await go('full')
+    expect(res.status).toBe('ok')
+    expect(res.message).toBe(
+      "Mode SSL Full (le certificat du serveur n'est pas validé : Full (strict) est recommandé).",
+    )
+  })
+
+  it('strict is ok', async () => {
+    const { res } = await go('strict', '1.3')
+    expect(res.status).toBe('ok')
+    expect(res.message).toBe('Mode SSL Full (strict).')
+    expect(res.details).toEqual({ ssl: 'strict', minTlsVersion: '1.3' })
+  })
+
+  it.each(['origin_pull', 42, null, undefined])('unexpected value %j is a warning', async (v) => {
+    const { res } = await go(v)
+    expect(res.status).toBe('warning')
+    expect(res.message).toContain('valeur inattendue')
+  })
+
+  it.each(['1.0', '1.1'])('min TLS %s raises ok to warning', async (tls) => {
+    const { res } = await go('strict', tls)
+    expect(res.status).toBe('warning')
+    expect(res.message).toBe(
+      'Mode SSL Full (strict). TLS 1.0/1.1 encore accepté : passe la version minimale à 1.2.',
+    )
+    expect(res.details).toEqual({ ssl: 'strict', minTlsVersion: tls })
+  })
+
+  it('old TLS never downgrades an error and messages are combined', async () => {
+    const { res } = await go('off', '1.0')
+    expect(res.status).toBe('error')
+    expect(res.message).toContain('Le SSL est désactivé')
+    expect(res.message).toContain('TLS 1.0/1.1 encore accepté')
+  })
+
+  it('flexible plus old TLS is a warning with both messages', async () => {
+    const { res } = await go('flexible', '1.1')
+    expect(res.status).toBe('warning')
+    expect(res.message).toContain('Flexible')
+    expect(res.message).toContain('TLS 1.0/1.1')
+  })
+
+  it('never echoes unexpected strings in details or message', async () => {
+    const { res } = await go('Evil <script>', '9.9 <b>')
+    expect(res.status).toBe('warning')
+    expect(res.details).toEqual({})
+    expect(dump(res)).not.toContain('script')
+    expect(dump(res)).not.toContain('<b>')
+  })
+})
+
+describe('cloudflare: zone-settings', () => {
+  const GOOD = { development_mode: 'off', security_level: 'medium', always_use_https: 'on' }
+  const go = async (values: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => {
+    const h = harness(settingsResponder({ ...GOOD, ...values }, extra))
+    const res = await settingsCheck.run(h.ctx)
+    expectNoLeak(res, h.logs)
+    return { res, h }
+  }
+
+  it('calls the exact settings URLs in order', async () => {
+    const { h } = await go()
+    expect(h.calls.map((c) => c.url)).toEqual([
+      settingUrl('development_mode'),
+      settingUrl('security_level'),
+      settingUrl('always_use_https'),
+    ])
+  })
+
+  it('is ok when nothing is forgotten', async () => {
+    const { res } = await go()
+    expect(res.status).toBe('ok')
+    expect(res.message).toBe('Aucun réglage oublié.')
+    expect(res.details).toEqual({
+      developmentMode: 'off',
+      securityLevel: 'medium',
+      alwaysUseHttps: 'on',
+    })
+  })
+
+  it('development mode on without time_remaining', async () => {
+    const { res } = await go({ development_mode: 'on' })
+    expect(res.status).toBe('warning')
+    expect(res.message).toBe('Le Development Mode est actif (cache désactivé).')
+  })
+
+  it('development mode on with time_remaining reports minutes', async () => {
+    const { res } = await go(
+      { development_mode: 'on' },
+      { development_mode: { time_remaining: 3000 } },
+    )
+    expect(res.status).toBe('warning')
+    expect(res.message).toBe('Le Development Mode est actif (cache désactivé) : il reste 50 min.')
+  })
+
+  it.each([0, -120, false])(
+    'development mode on with time_remaining %j has no minutes',
+    async (t) => {
+      const { res } = await go(
+        { development_mode: 'on' },
+        { development_mode: { time_remaining: t } },
+      )
+      expect(res.status).toBe('warning')
+      expect(res.message).toBe('Le Development Mode est actif (cache désactivé).')
+    },
+  )
+
+  it('under_attack is a warning', async () => {
+    const { res } = await go({ security_level: 'under_attack' })
+    expect(res.status).toBe('warning')
+    expect(res.message).toBe(
+      'Le mode Under Attack est actif : les visiteurs voient une page de vérification.',
+    )
+  })
+
+  it.each(['off', 'essentially_off'])('security level %s is a warning', async (level) => {
+    const { res } = await go({ security_level: level })
+    expect(res.status).toBe('warning')
+    expect(res.message).toBe('Le niveau de sécurité est désactivé.')
+  })
+
+  it.each(['low', 'medium', 'high'])('security level %s is fine', async (level) => {
+    expect((await go({ security_level: level })).res.status).toBe('ok')
+  })
+
+  it('always_use_https off is a warning', async () => {
+    const { res } = await go({ always_use_https: 'off' })
+    expect(res.status).toBe('warning')
+    expect(res.message).toBe(
+      'Always Use HTTPS est désactivé : les visiteurs peuvent rester en HTTP.',
+    )
+  })
+
+  it('combines multiple warnings', async () => {
+    const { res } = await go({
+      development_mode: 'on',
+      security_level: 'under_attack',
+      always_use_https: 'off',
+    })
+    expect(res.status).toBe('warning')
+    expect(res.message).toContain('Development Mode')
+    expect(res.message).toContain('Under Attack')
+    expect(res.message).toContain('Always Use HTTPS')
+  })
+
+  it('never echoes unexpected strings', async () => {
+    const { res } = await go({ security_level: 'Evil <script>', always_use_https: 'x y' })
+    expect(res.status).toBe('ok')
+    expect(res.details).toEqual({ developmentMode: 'off', alwaysUseHttps: undefined })
+    expect(dump(res)).not.toContain('script')
+  })
+})
+
+describe.each([
+  ['ssl-mode', sslModeCheck, settingBody('strict')],
+  ['zone-settings', settingsCheck, settingBody('off')],
+])('cloudflare: HTTP mapping for settings check %s', (_name, check, okBody) => {
+  const go = async (responder: Responder | Response | unknown) => {
+    const h = harness(responder)
+    const res = await check.run(h.ctx)
+    expectNoLeak(res, h.logs)
+    return { res, h }
+  }
+
+  it('403 is a missing-permission warning, not an invalid token', async () => {
+    const { res, h } = await go(
+      json({ success: false, errors: [{ code: 9109, message: `${LEAKY} ${TOKEN}` }] }, 403),
+    )
+    expect(res.status).toBe('warning')
+    expect(res.message).toBe(MISSING_PERMISSION)
+    expect(res.message).not.toContain('Token Cloudflare invalide')
+    expect(res.details).toEqual({ missingPermission: 'Zone Settings Read' })
+    expect(h.logs.some((l) => l.level === 'warn')).toBe(true)
+  })
+
+  it.each([400, 401])(
+    '%i with an envelope error code is a missing-permission warning',
+    async (status) => {
+      const { res } = await go(
+        json({ success: false, errors: [{ code: 9109, message: LEAKY }], result: null }, status),
+      )
+      expect(res.status).toBe('warning')
+      expect(res.message).toBe(MISSING_PERMISSION)
+      expect(res.details).toEqual({ missingPermission: 'Zone Settings Read' })
+    },
+  )
+
+  it.each([400, 401])(
+    '%i without a usable envelope stays an invalid-token error',
+    async (status) => {
+      const { res } = await go(new Response('nope', { status }))
+      expect(res.status).toBe('error')
+      expect(res.message).toBe('Token Cloudflare invalide ou sans permission sur cette zone.')
+    },
+  )
+
+  it('a missing permission on a later call is also reported', async () => {
+    const { res, h } = await go((url: string) =>
+      url.endsWith('/ssl') || url.endsWith('/development_mode')
+        ? json(settingBody('off'))
+        : json({ success: false, errors: [{ code: 1 }] }, 403),
+    )
+    expect(res.status).toBe('warning')
+    expect(res.message).toBe(MISSING_PERMISSION)
+    expect(h.calls.length).toBeGreaterThan(1)
+  })
+
+  it('404 is a zone-not-found error', async () => {
+    const { res } = await go(json({ success: false, errors: [{ message: LEAKY }] }, 404))
+    expect(res.status).toBe('error')
+    expect(res.message).toBe('Zone Cloudflare introuvable.')
+  })
+
+  it('429 is unknown', async () => {
+    expect((await go(json({}, 429))).res.status).toBe('unknown')
+  })
+
+  it('500 is unknown with the generic message', async () => {
+    const { res } = await go(json({ errors: [{ message: LEAKY }] }, 500))
+    expect(res.status).toBe('unknown')
+    expect(res.message).toBe('Cloudflare injoignable ou réponse inattendue.')
+  })
+
+  it('invalid JSON is unknown', async () => {
+    expect((await go(new Response('<html>nope', { status: 200 }))).res.status).toBe('unknown')
+  })
+
+  it('a wrong result shape is unknown', async () => {
+    expect((await go(ok('nope'))).res.status).toBe('unknown')
+  })
+
+  it('a thrown fetch and an aborted signal are unknown', async () => {
+    const h = harness(() => {
+      throw new DOMException('aborted', 'AbortError')
+    })
+    h.controller.abort()
+    expect((await check.run(h.ctx)).status).toBe('unknown')
+    expect(h.calls).toHaveLength(1)
+  })
+
+  it('200 with a valid envelope is not unknown', async () => {
+    expect((await go(okBody)).res.status).not.toBe('unknown')
+  })
+
+  it('rejects a missing token or invalid zoneId without calling fetch', async () => {
+    for (const creds of [{ zoneId: ZONE_ID }, { token: TOKEN, zoneId: '../x' }]) {
+      const h = harness({}, creds)
+      const res = await check.run(h.ctx)
+      expect(res.status).toBe('unknown')
+      expect(res.message).toBe('Configuration invalide.')
+      expect(h.fetchFn).not.toHaveBeenCalled()
+    }
+  })
+})
+
 describe('cloudflare: through runConnectionChecks', () => {
   const box = createSecretBox(testConfig().SWITCHYARD_ENCRYPTION_KEY)
   const CONN = '33333333-3333-4333-8333-333333333333'
@@ -636,6 +946,17 @@ describe('cloudflare: through runConnectionChecks', () => {
   }
 
   const route: Responder = (url) => {
+    if (url.includes('/settings/')) {
+      const id = url.split('/settings/')[1]!
+      const values: Record<string, string> = {
+        ssl: 'strict',
+        min_tls_version: '1.2',
+        development_mode: 'off',
+        security_level: 'medium',
+        always_use_https: 'on',
+      }
+      return json(ok({ id, value: values[id] }))
+    }
     if (url.includes('/dns_records')) return json(ok([rec('A', '203.0.113.7')]))
     if (url.includes('/ssl/'))
       return json(
@@ -646,7 +967,7 @@ describe('cloudflare: through runConnectionChecks', () => {
     return json(ok(zone()))
   }
 
-  it('runs the three checks, calls the zone once, only on the Cloudflare host', async () => {
+  it('runs the five checks, calls the zone once, only on the Cloudflare host', async () => {
     const { outcome, calls, logs } = runner(route)
     const { results, pending } = await outcome
     await pending
@@ -654,6 +975,8 @@ describe('cloudflare: through runConnectionChecks', () => {
       ['zone-status', 'ok'],
       ['ssl-certificate', 'ok'],
       ['dns-record', 'ok'],
+      ['ssl-mode', 'ok'],
+      ['zone-settings', 'ok'],
     ])
     expect(calls.filter((c) => c.url === ZONE_URL)).toHaveLength(1)
     expect(new Set(calls.map((c) => new URL(c.url).hostname))).toEqual(
@@ -676,7 +999,7 @@ describe('cloudflare: through runConnectionChecks', () => {
       json({ success: false, errors: [{ code: 1, message: TOKEN }] }, 403),
     )
     const { results } = await outcome
-    expect(results.map((r) => r.status)).toEqual(['error', 'error', 'error'])
+    expect(results.map((r) => r.status)).toEqual(['error', 'error', 'error', 'warning', 'warning'])
     expect(dump(results, logs)).not.toContain(TOKEN)
   })
 
@@ -685,7 +1008,13 @@ describe('cloudflare: through runConnectionChecks', () => {
       throw new TypeError('redirect mode is set to error')
     })
     const { results } = await outcome
-    expect(results.map((r) => r.status)).toEqual(['unknown', 'unknown', 'unknown'])
+    expect(results.map((r) => r.status)).toEqual([
+      'unknown',
+      'unknown',
+      'unknown',
+      'unknown',
+      'unknown',
+    ])
   })
 
   it('blocks a plugin call to another host through the guard', async () => {
